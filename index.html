@@ -4338,16 +4338,17 @@ function computeNebenkosten(art,people,overrideVal){
 const PREIS_DEFAULTS = {
   staffel1Preis:20, staffel2Ab:150, staffel2Preis:19, staffel3Ab:250, staffel3Preis:18,
   gerichteInklusive:2, aufpreisGericht:2.5, premiumAufpreis:3, porzellanProTeil:1,
-  mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25, portionenProGast:1.5,
+  mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25, portionenProGast:1.5, gueltigWochen:4,
   // Leistungsbeschreibung je Catering-Art (Platzhalter {leistung} in den Bedingungen)
   leistungFoodtruck: '3 Stunden Essensausgabe aus dem Foodtruck',
   leistungBuffet: 'Buffet inkl. Aufbau, Warmhalten und Abbau',
   leistungMinibuffet: 'Lieferung und Aufbau des Buffets',
   bedingungen: [
-    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, {leistung}, Speisen so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte). {geschirr}',
+    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, {leistung}, Hauptgerichte so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte).{extras} {geschirr}',
     'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
     'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
-    'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
+    'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.',
+    'Gültigkeit: Dieses Angebot ist {gueltig} Wochen ab Angebotsdatum gültig.'
   ].join('\n')
 };
 const PREMIUM_VARIANTS = ['Rind','Fisch','Seafood'];
@@ -4438,8 +4439,14 @@ function computeOffer(src){
 }
 function bedingungenText(src){
   const pr = (src && src.preis) || {};
-  return String(PR('bedingungen')||'').split('\n').map(t=>t.trim()).filter(Boolean)
+  const absaetze = String(PR('bedingungen')||'').split('\n').map(t=>t.trim()).filter(Boolean);
+  // Gültigkeit immer angeben – auch bei schon gespeicherten Texten ohne diesen Absatz
+  if(!absaetze.some(t=>/^Gültig/i.test(t))) absaetze.push('Gültigkeit: Dieses Angebot ist {gueltig} Wochen ab Angebotsdatum gültig.');
+  const hatExtras = ((src && src.dishes)||[]).some(d=>!isMainDish(d));
+  return absaetze
     .filter(t => !(pr.anzahlung===false && /^Anzahlung/i.test(t)))
+    // ältere Texte: "Speisen so viel …" → nur Hauptgerichte, Extras nach Stückzahl
+    .map(t => t.replace(/Speisen so viel jeder möchte (\([^)]*\))\./, 'Hauptgerichte so viel jeder möchte $1.{extras}'))
     .map(t => (t.includes('{leistung}') ? t : t.replace(/3 Stunden Essensausgabe/, '{leistung}')))
     .map(t => {
       const art = ART_INVOICE_LABEL[src && src.art] || (src && src.art) || 'Catering';
@@ -4451,6 +4458,8 @@ function bedingungenText(src){
       const portionen = String(PR('portionenProGast')).replace('.',',');
       return t.replace(/\{inkl\}/g, nMains).replace(/\{anzahlung\}/g, PR('anzahlungPct'))
         .replace(/\{portionen\}/g, portionen)
+        .replace(/\{extras\}/g, hatExtras ? ' Vorspeisen und Desserts in der aufgeführten Stückzahl.' : '')
+        .replace(/\{gueltig\}/g, PR('gueltigWochen'))
         .replace(/\{leistung\}/g, leistungFuerArt(src && src.art) || 'Aufbau und Ausgabe')
         .replace(/mit \d+ Hauptgerichten inkl\. Reis/, `mit ${nMains} Hauptgerichten inkl. Reis`)
         .replace(/\(kalkuliert mit 1,5 Portionen pro Gast\)/, `(insgesamt ca. ${portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte)`)
