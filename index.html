@@ -2955,8 +2955,28 @@ function renderSelectedDishesTable(e){
   <table class="dish-table">
     <thead><tr><th>Gericht</th><th>Variante</th><th>Preis/Einheit</th><th>Anzahl</th><th>${allowFactor?'Faktor':''}</th><th>Summe</th><th>Rezeptur</th><th>Portionsfaktor</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
-    <tfoot><tr class="total-row"><td colspan="5">Gesamtsumme (brutto)</td><td>${fmtEUR(total)}</td><td colspan="3"></td></tr></tfoot>
+    <tfoot><tr class="total-row">${(isStaffel(e) && e.category==='event')
+      ? `<td colspan="5">Kartenwert (nur Info – Angebot läuft über die Preisliste)</td><td style="opacity:.6;">${fmtEUR(total)}</td><td colspan="3"></td>`
+      : `<td colspan="5">Gesamtsumme (brutto)</td><td>${fmtEUR(total)}</td><td colspan="3"></td>`}</tr></tfoot>
   </table>
+  </div>
+  ${(isStaffel(e) && e.category==='event') ? renderPortionPlan(e) : ''}`;
+}
+// Bei "so viel jeder will" isst jeder Gast insgesamt ~1,5 Portionen —
+// verteilt auf ALLE Hauptgerichte, nicht 1,5 je Gericht. Die Einkaufsliste
+// rechnet mit Anzahl × Portionsfaktor je Gericht; diese Zeile zeigt, ob die
+// Summe passt, und verteilt auf Knopfdruck gleichmäßig.
+function renderPortionPlan(e){
+  const mains = (e.dishes||[]).filter(isMainDish);
+  if(!mains.length) return '';
+  const people = parseFloat(e.people)||0;
+  const soll = Math.ceil(people * PR('portionenProGast'));
+  const geplant = mains.reduce((t,d)=>t + (parseFloat(d.qty)||0)*(parseFloat(d.portionsFaktor)||1), 0);
+  const proGericht = Math.ceil(soll / mains.length);
+  const ok = people>0 && Math.abs(geplant - soll) <= mains.length; // Rundung toleriert
+  return `<div class="hint" style="margin-top:8px;${ok?'':'color:var(--gold-soft);opacity:1;'}">
+    ${ok?'✓':'⚠️'} Hauptgerichte geplant: <b>${Math.round(geplant)} Portionen</b> – Ziel: ${people||'?'} Gäste × ${String(PR('portionenProGast')).replace('.',',')} = <b>${soll}</b>, verteilt auf ${mains.length} Gerichte (≈ ${proGericht} je Gericht).
+    ${(!ok && people>0) ? `<button type="button" class="btn ghost sm" id="distributePortionsBtn" style="margin-left:6px;">Gleichmäßig verteilen</button>` : ''}
   </div>`;
 }
 
@@ -3298,6 +3318,8 @@ function attachGlobalHandlers(){
         if(fid==='f-people'){ const pv = document.getElementById('preisPreview'); if(pv) pv.innerHTML = renderPreisPreview(state.editingEvent); }
       };
     });
+    const peopleEl = document.getElementById('f-people');
+    if(peopleEl && peopleEl.type==='number') peopleEl.onchange = ()=>{ state.editingEvent.people = peopleEl.value; refreshDishSection(); };
     const dateEl = document.getElementById('f-date');
     if(dateEl) dateEl.oninput = ()=>{ state.editingEvent.date = dateEl.value; };
     const addrEl = document.getElementById('f-address');
@@ -3960,6 +3982,17 @@ function attachDishHandlers(){
   const selWrap = document.getElementById('selectedDishesWrap');
   if(!accWrap || !selWrap) return;
 
+  const distBtn = document.getElementById('distributePortionsBtn');
+  if(distBtn) distBtn.onclick = ()=>{
+    const e = state.editingEvent;
+    const mains = (e.dishes||[]).filter(isMainDish);
+    if(!mains.length) return;
+    const proGericht = Math.ceil(Math.ceil((parseFloat(e.people)||0) * PR('portionenProGast')) / mains.length);
+    // Anzahl = Portionen je Gericht, darum Portionsfaktor 1 (sonst doppelt gezählt)
+    mains.forEach(d=>{ d.qty = proGericht; d.portionsFaktor = 1; });
+    refreshDishSection();
+  };
+
   accWrap.querySelectorAll('[data-toggle-cat]').forEach(el=>el.onclick=()=>{
     try{
       const k = el.dataset.toggleCat; state.openCats[k]=!state.openCats[k]; refreshDishSection();
@@ -4305,9 +4338,9 @@ function computeNebenkosten(art,people,overrideVal){
 const PREIS_DEFAULTS = {
   staffel1Preis:20, staffel2Ab:150, staffel2Preis:19, staffel3Ab:250, staffel3Preis:18,
   gerichteInklusive:2, aufpreisGericht:2.5, premiumAufpreis:3, porzellanProTeil:1,
-  mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25,
+  mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25, portionenProGast:1.5,
   bedingungen: [
-    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). {geschirr}',
+    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte). {geschirr}',
     'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
     'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
     'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
@@ -4406,7 +4439,13 @@ function bedingungenText(src){
       const geschirr = pr.porzellan
         ? `Porzellangeschirr (${String(geschirrTeile(src).anzahl).replace('.',',')} Teile pro Gast) wie aufgeführt.`
         : 'Plastikfreies Einweggeschirr und Besteck inklusive.';
-      return t.replace(/\{inkl\}/g, PR('gerichteInklusive')).replace(/\{anzahlung\}/g, PR('anzahlungPct'))
+      // {inkl} = tatsächliche Zahl der Hauptgerichte im Angebot (mind. die inklusiven)
+      const nMains = Math.max(((src && src.dishes)||[]).filter(isMainDish).length, PR('gerichteInklusive'));
+      const portionen = String(PR('portionenProGast')).replace('.',',');
+      return t.replace(/\{inkl\}/g, nMains).replace(/\{anzahlung\}/g, PR('anzahlungPct'))
+        .replace(/\{portionen\}/g, portionen)
+        .replace(/mit \d+ Hauptgerichten inkl\. Reis/, `mit ${nMains} Hauptgerichten inkl. Reis`)
+        .replace(/\(kalkuliert mit 1,5 Portionen pro Gast\)/, `(insgesamt ca. ${portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte)`)
         .replace(/\{art\}/g, art).replace(/\{geschirr\}/g, geschirr)
         // ältere, schon gespeicherte Texte ohne Platzhalter
         .replace(/^Leistung: Foodtruck-Catering/, 'Leistung: '+art)

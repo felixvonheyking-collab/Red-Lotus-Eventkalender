@@ -250,7 +250,7 @@ function eventDishTotal(evt){
 // Anzahlung, Bedingungen) liest auch der Kalender (index.html, PREIS_DEFAULTS)
 // für Angebote und Rechnungen — Schlüsselnamen dort bitte gleich halten.
 const BEDINGUNGEN_DEFAULT = [
-  'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). {geschirr}',
+  'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte). {geschirr}',
   'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
   'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
   'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
@@ -593,7 +593,7 @@ function renderApp(){
         <div class="sub-title" style="margin-top:14px;">Bedingungen im Angebot</div>
         <div class="field">
           <textarea id="set-bedingungen" rows="9" style="width:100%;background:var(--ink);border:1px solid var(--line);color:var(--cream);padding:8px 10px;border-radius:9px;font-size:13px;font-family:'Work Sans',sans-serif;">${escapeHtml(S('bedingungen'))}</textarea>
-          <div class="hint">Ein Absatz pro Zeile. {art} = Catering-Art (Foodtruck/Buffet …), {geschirr} = Einweg- bzw. Porzellan-Satz, {inkl} = Hauptgerichte im Preis, {anzahlung} = Anzahlung in %. Der Anzahlungs-Absatz entfällt automatisch, wenn bei einem Termin keine Anzahlung verlangt wird. Bitte einmal rechtlich prüfen lassen.</div>
+          <div class="hint">Ein Absatz pro Zeile. {art} = Catering-Art (Foodtruck/Buffet …), {geschirr} = Einweg- bzw. Porzellan-Satz, {inkl} = Anzahl Hauptgerichte im Angebot, {portionen} = Portionen je Gast, {anzahlung} = Anzahlung in %. Der Anzahlungs-Absatz entfällt automatisch, wenn bei einem Termin keine Anzahlung verlangt wird. Bitte einmal rechtlich prüfen lassen.</div>
         </div>
         <button type="button" class="btn ghost sm" id="resetDefaults">Startwerte wiederherstellen</button>
       </details>
