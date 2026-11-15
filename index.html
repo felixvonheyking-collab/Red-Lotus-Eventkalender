@@ -4344,7 +4344,7 @@ const PREIS_DEFAULTS = {
   leistungBuffet: 'Buffet inkl. Aufbau, Warmhalten und Abbau',
   leistungMinibuffet: 'Lieferung und Aufbau des Buffets',
   bedingungen: [
-    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, {leistung}, Hauptgerichte so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte).{extras} {geschirr}',
+    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, {leistung}. Die Hauptgerichte sind mit insgesamt ca. {portionen} Portionen pro Gast kalkuliert (verteilt auf alle Hauptgerichte); Nachschlag im Rahmen der vorbereiteten Menge.{extras} {geschirr}',
     'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
     'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
     'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.',
@@ -4446,7 +4446,9 @@ function bedingungenText(src){
   return absaetze
     .filter(t => !(pr.anzahlung===false && /^Anzahlung/i.test(t)))
     // ältere Texte: "Speisen so viel …" → nur Hauptgerichte, Extras nach Stückzahl
-    .map(t => t.replace(/Speisen so viel jeder möchte (\([^)]*\))\./, 'Hauptgerichte so viel jeder möchte $1.{extras}'))
+    // ältere gespeicherte Texte: kein "so viel jeder möchte" mehr versprechen
+    .map(t => t.replace(/,\s*(?:Speisen|Hauptgerichte) so viel jeder möchte \([^)]*\)\.(\{extras\})?/,
+      '. Die Hauptgerichte sind mit insgesamt ca. {portionen} Portionen pro Gast kalkuliert (verteilt auf alle Hauptgerichte); Nachschlag im Rahmen der vorbereiteten Menge.{extras}'))
     .map(t => (t.includes('{leistung}') ? t : t.replace(/3 Stunden Essensausgabe/, '{leistung}')))
     .map(t => {
       const art = ART_INVOICE_LABEL[src && src.art] || (src && src.art) || 'Catering';
