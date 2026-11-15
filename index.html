@@ -1777,6 +1777,7 @@ function handleDeepLinkOnce(){
       rabatt: g('rabatt')||'',
       grundpreis: g('grundpreis')||'',
       porzellan: g('porzellan')==='1',
+      teile: g('teile')||'',
       anzahlung: g('anzahlung')!=='0'
     });
     if(g('neben')!==null){
@@ -2823,7 +2824,10 @@ function renderPreisFields(e){
         <div><label>Rabatt auf Speisen (%)</label><input type="number" min="0" max="100" step="1" id="f-preis-rabatt" value="${pr.rabatt??''}" placeholder="0"></div>
       </div>
       <div style="margin-top:10px;"><label>Sonderpreis p. P. (brutto, leer = Preisliste)</label><input type="number" min="0" step="0.5" id="f-preis-grundpreis" value="${pr.grundpreis??''}" placeholder="Preisliste: ${fmtEUR(staffelPreis(e.people))}"></div>
-      <label style="display:flex;align-items:center;gap:8px;margin-top:8px;text-transform:none;letter-spacing:0;"><input type="checkbox" id="f-preis-porzellan" ${pr.porzellan?'checked':''}> Porzellan statt Einweg (+${fmtEUR(PR('porzellanAufpreis'))} p. P.)</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:8px;text-transform:none;letter-spacing:0;"><input type="checkbox" id="f-preis-porzellan" ${pr.porzellan?'checked':''}> Porzellan statt Einweg (${fmtEUR(PR('porzellanProTeil'))} pro Teil)</label>
+      ${pr.porzellan ? (()=>{ const a = geschirrTeileAuto(e); return `
+      <div style="margin-top:6px;"><label>Geschirrteile pro Gast (leer = automatisch)</label><input type="number" min="1" step="1" id="f-preis-teile" value="${pr.teile??''}" placeholder="${a.anzahl}">
+        <div class="hint" id="teileHint">Automatisch aus dem Menü: ${a.anzahl} (${a.namen.join(', ')}). Gläser o. Ä. einfach mitzählen.</div></div>`; })() : ''}
       <label style="display:flex;align-items:center;gap:8px;margin-top:4px;text-transform:none;letter-spacing:0;"><input type="checkbox" id="f-preis-anzahlung" ${pr.anzahlung===false?'':'checked'}> ${PR('anzahlungPct')} % Anzahlung verlangen (abwählen z. B. bei Stammkunden)</label>
       ` : ''}
       <div class="hint" id="preisPreview" style="margin-top:8px;">${renderPreisPreview(e)}</div>
@@ -3228,13 +3232,14 @@ function attachGlobalHandlers(){
       render();
     });
     const refreshPreisPreview = ()=>{ const el = document.getElementById('preisPreview'); if(el) el.innerHTML = renderPreisPreview(state.editingEvent); };
-    [['f-preis-km','km'],['f-preis-rabatt','rabatt'],['f-preis-grundpreis','grundpreis']].forEach(([id,key])=>{
+    [['f-preis-km','km'],['f-preis-rabatt','rabatt'],['f-preis-grundpreis','grundpreis'],['f-preis-teile','teile']].forEach(([id,key])=>{
       const el = document.getElementById(id);
       if(el) el.oninput = ()=>{ state.editingEvent.preis[key] = el.value; refreshPreisPreview(); };
     });
     [['f-preis-porzellan','porzellan'],['f-preis-anzahlung','anzahlung']].forEach(([id,key])=>{
       const el = document.getElementById(id);
-      if(el) el.onchange = ()=>{ state.editingEvent.preis[key] = el.checked; refreshPreisPreview(); };
+      // Porzellan neu zeichnen, damit das Feld "Geschirrteile" erscheint/verschwindet
+      if(el) el.onchange = ()=>{ state.editingEvent.preis[key] = el.checked; if(key==='porzellan') render(); else refreshPreisPreview(); };
     });
 
     const nebenWrap = document.getElementById('f-neben');
@@ -3941,6 +3946,8 @@ function refreshDishSection(){
     attachDishHandlers();
     const pv = document.getElementById('preisPreview');
     if(pv) pv.innerHTML = renderPreisPreview(state.editingEvent);
+    const th = document.getElementById('teileHint'), ti = document.getElementById('f-preis-teile');
+    if(th){ const a = geschirrTeileAuto(state.editingEvent); th.textContent = `Automatisch aus dem Menü: ${a.anzahl} (${a.namen.join(', ')}). Gläser o. Ä. einfach mitzählen.`; if(ti) ti.placeholder = a.anzahl; }
     if(overlayEl) overlayEl.scrollTop = overlayScroll;
   }catch(err){
     console.error('Fehler im Gerichte-Bereich:', err);
@@ -4297,10 +4304,10 @@ function computeNebenkosten(art,people,overrideVal){
 // sonst gelten diese Startwerte.
 const PREIS_DEFAULTS = {
   staffel1Preis:20, staffel2Ab:150, staffel2Preis:19, staffel3Ab:250, staffel3Preis:18,
-  gerichteInklusive:2, aufpreisGericht:2.5, premiumAufpreis:3, porzellanAufpreis:2.5,
+  gerichteInklusive:2, aufpreisGericht:2.5, premiumAufpreis:3, porzellanProTeil:1,
   mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25,
   bedingungen: [
-    'Leistung: Foodtruck-Catering mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). Plastikfreies Einweggeschirr und Besteck inklusive.',
+    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). {geschirr}',
     'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
     'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
     'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
@@ -4321,6 +4328,22 @@ function staffelPreis(people){
   return PR('staffel1Preis');
 }
 function isMainDish(d){ return d && d.category!=='vorspeisen' && d.category!=='desserts'; }
+function isSoupDish(d){ return d && /suppe|tom-kha|tom-yum/i.test(String(d.itemId||'')+' '+String(d.name||'')); }
+// Porzellan: Hauptteller immer, dazu je Gang ein Teil, wenn er im Menü ist.
+// Gläser o. Ä. trägt Felix pro Termin von Hand ein (preis.teile).
+function geschirrTeileAuto(src){
+  const ds = (src && src.dishes) || [];
+  const teile = [['Hauptteller',1]];
+  if(ds.some(d=>d.category==='vorspeisen' && !isSoupDish(d))) teile.push(['Vorspeisenteller',1]);
+  if(ds.some(isSoupDish)) teile.push(['Suppenschale',1]);
+  if(ds.some(d=>d.category==='desserts')) teile.push(['Dessertteller',1]);
+  return { anzahl: teile.length, namen: teile.map(t=>t[0]) };
+}
+function geschirrTeile(src){
+  const manuell = parseFloat(String(((src&&src.preis)||{}).teile??'').replace(',','.'));
+  const auto = geschirrTeileAuto(src);
+  return (!isNaN(manuell) && manuell>0) ? { anzahl: manuell, namen: null, manuell:true } : auto;
+}
 function isStaffel(evt){ return !!(evt && evt.preis && evt.preis.modus==='staffel'); }
 function round2(x){ return Math.round(x*100)/100; }
 // Liefert alle Positionen für Angebot/Rechnung. Alle Positionen 7 % MwSt
@@ -4362,7 +4385,10 @@ function computeOffer(src){
     lines.push({ label:`Mindestumsatz-Ausgleich (Mindestumsatz Speisen ${fmtEUR(PR('mindestumsatz'))})`, qty:1, unit: round2(PR('mindestumsatz')-nachRabatt) });
   }
   const foodBrutto = lines.reduce((t,l)=>t+l.qty*l.unit, 0);
-  if(pr.porzellan) lines.push({ label:'Porzellangeschirr statt Einweg', qty:people, unit:PR('porzellanAufpreis') });
+  if(pr.porzellan){
+    const gt = geschirrTeile(src);
+    lines.push({ label:`Porzellangeschirr (${String(gt.anzahl).replace('.',',')} Teile pro Gast${gt.namen?': '+gt.namen.join(', '):''})`, qty: people*gt.anzahl, unit:PR('porzellanProTeil') });
+  }
   const km = parseFloat(pr.km)||0;
   const mehrKm = Math.max(0, km - PR('anfahrtFreiKm'));
   if(mehrKm>0) lines.push({ label:`Anfahrtszuschlag (${mehrKm} km über ${PR('anfahrtFreiKm')} km, Hin- und Rückweg)`, qty: mehrKm*2, unit:PR('anfahrtProKm') });
@@ -4375,7 +4401,17 @@ function bedingungenText(src){
   const pr = (src && src.preis) || {};
   return String(PR('bedingungen')||'').split('\n').map(t=>t.trim()).filter(Boolean)
     .filter(t => !(pr.anzahlung===false && /^Anzahlung/i.test(t)))
-    .map(t => t.replace(/\{inkl\}/g, PR('gerichteInklusive')).replace(/\{anzahlung\}/g, PR('anzahlungPct')));
+    .map(t => {
+      const art = ART_INVOICE_LABEL[src && src.art] || (src && src.art) || 'Catering';
+      const geschirr = pr.porzellan
+        ? `Porzellangeschirr (${String(geschirrTeile(src).anzahl).replace('.',',')} Teile pro Gast) wie aufgeführt.`
+        : 'Plastikfreies Einweggeschirr und Besteck inklusive.';
+      return t.replace(/\{inkl\}/g, PR('gerichteInklusive')).replace(/\{anzahlung\}/g, PR('anzahlungPct'))
+        .replace(/\{art\}/g, art).replace(/\{geschirr\}/g, geschirr)
+        // ältere, schon gespeicherte Texte ohne Platzhalter
+        .replace(/^Leistung: Foodtruck-Catering/, 'Leistung: '+art)
+        .replace(/Plastikfreies Einweggeschirr und Besteck inklusive\./, geschirr);
+    });
 }
 const ART_INVOICE_LABEL = {
   'Foodtruckcatering': 'Foodtruck-Catering',

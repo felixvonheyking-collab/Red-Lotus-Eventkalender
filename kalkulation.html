@@ -250,7 +250,7 @@ function eventDishTotal(evt){
 // Anzahlung, Bedingungen) liest auch der Kalender (index.html, PREIS_DEFAULTS)
 // für Angebote und Rechnungen — Schlüsselnamen dort bitte gleich halten.
 const BEDINGUNGEN_DEFAULT = [
-  'Leistung: Foodtruck-Catering mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). Plastikfreies Einweggeschirr und Besteck inklusive.',
+  'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (kalkuliert mit 1,5 Portionen pro Gast). {geschirr}',
   'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
   'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
   'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
@@ -261,7 +261,7 @@ const DEFAULTS = {
   gerichteInklusive: 2,    // Hauptgerichte im Staffelpreis (Reis immer dabei)
   aufpreisGericht: 2.5,    // € brutto p. P. je weiteres Hauptgericht
   premiumAufpreis: 3,      // € brutto p. P. je Rind-/Fisch-/Seafood-Gericht
-  porzellanAufpreis: 2.5,  // € brutto p. P.
+  porzellanProTeil: 1,     // € brutto je Geschirrteil (Hauptteller, Vorspeisenteller, Suppenschale, Dessertteller …)
   mindestumsatz: 1500,     // € brutto Speisen (ohne Pauschale, Porzellan, Anfahrt)
   anfahrtFreiKm: 50,       // einfache Strecke ohne Zuschlag
   anfahrtProKm: 1.5,       // € brutto je km darüber, Hin- und Rückweg
@@ -274,7 +274,7 @@ const DEFAULTS = {
   premiumMehrkosten: 0.75, // € netto je Gast und Rind-/Seafood-Gericht
   extrasWareQuote: 30,     // % Wareneinsatz bei Vorspeisen/Desserts
   einwegKosten: 0.50,      // € netto je Gast
-  porzellanKosten: 1.50,   // € netto je Gast (Miete/Spülen/Bruch)
+  porzellanKostenProTeil: 0.50, // € netto je Teil (Miete/Spülen/Bruch) — Schätzwert
   fixProTag: 122,          // Truck + Auto ÷ Einsatztage
   kmSatz: 0.50,            // € je gefahrenem km (Sprit + Verschleiß)
   sonstiges: 40,           // Gas, Strom, Spülmittel je Event
@@ -296,7 +296,7 @@ const SETTING_FIELDS = [
     ['gerichteInklusive','Hauptgerichte im Preis','Anzahl','',1],
     ['aufpreisGericht','Aufpreis je weiteres Hauptgericht','€ brutto p. P.','',0.5],
     ['premiumAufpreis','Aufpreis Rind/Fisch/Seafood','€ brutto p. P. je Gericht','',0.5],
-    ['porzellanAufpreis','Aufpreis Porzellan','€ brutto p. P.','',0.5],
+    ['porzellanProTeil','Porzellan je Geschirrteil','€ brutto','Teile pro Gast ergeben sich im Kalender aus dem Menü (Hauptteller + Vorspeise/Suppe/Dessert).',0.1],
     ['mindestumsatz','Mindestumsatz Speisen','€ brutto','Ohne Pauschale, Porzellan, Anfahrt. Liegt der Speisenumsatz darunter, wird die Differenz als „Mindestumsatz-Ausgleich“ berechnet.',50],
     ['anfahrtFreiKm','Anfahrt frei bis','km (einfach)','',5],
     ['anfahrtProKm','Anfahrtszuschlag','€ brutto je km','Gezählt wird Hin- und Rückweg über der Freigrenze.',0.1],
@@ -309,7 +309,7 @@ const SETTING_FIELDS = [
     ['premiumMehrkosten','Mehrkosten Rind/Seafood','€ netto je Gast und Gericht','',0.05],
     ['extrasWareQuote','Wareneinsatz Vorspeisen/Desserts','%','',1],
     ['einwegKosten','Einweggeschirr je Gast','€ netto','Bitte mit deinem echten Einkaufspreis ersetzen.',0.05],
-    ['porzellanKosten','Porzellan: deine Kosten','€ netto je Gast','',0.1],
+    ['porzellanKostenProTeil','Porzellan: deine Kosten','€ netto je Teil','Miete oder Spülen + Bruch.',0.05],
     ['fixProTag','Fixkosten je Einsatztag','€','Truck + Auto ÷ Einsatztage im Jahr.',1],
     ['kmSatz','Fahrtkosten je km','€','Sprit + Verschleiß, Hin- und Rückweg.',0.05],
     ['sonstiges','Sonstiges je Event','€','Gas, Strom, Spülmittel.',5],
@@ -345,7 +345,7 @@ const state = {
   authUser:null, authBusy:false, authError:null,
   loaded:false, settings:{...DEFAULTS}, events:[],
   input:{ eventId:'', datum:todayISO(), gaeste:60, km:35, grundpreis:'', extras:'', nebenkosten:DEFAULTS.nebenkostenStandard,
-          gerichte:2, premium:0, rabatt:'', porzellan:false, anzahlung:true, stdFelix:null, stdPearl:null, minijob:null }
+          gerichte:2, premium:0, rabatt:'', porzellan:false, teile:'', teileAuto:3, anzahlung:true, stdFelix:null, stdPearl:null, minijob:null }
 };
 let unsubSettings=null, unsubEvents=null, saveTimer=null;
 
@@ -370,7 +370,7 @@ function zielFuer(p){ return p.hauptsaison ? S('zielLohnSaison') : S('zielLohn')
 function kostenVon(p){
   const g = Math.max(0, p.gaeste);
   const ware = g*S('portionenProGast')*S('wareJePortion') + g*p.premium*S('premiumMehrkosten') + (p.extras/1.07)*S('extrasWareQuote')/100;
-  const geschirr = g * (p.porzellan ? S('porzellanKosten') : S('einwegKosten'));
+  const geschirr = p.porzellan ? g*p.teile*S('porzellanKostenProTeil') : g*S('einwegKosten');
   const fahrt = p.km * 2 * S('kmSatz');
   const sonst = S('sonstiges');
   const pearl = p.stdPearl * S('pearlKosten');
@@ -379,7 +379,7 @@ function kostenVon(p){
   return { ware, geschirr, fahrt, sonst, pearl, minijob, fix, summe: ware+geschirr+fahrt+sonst+pearl+minijob+fix };
 }
 function zuschlaege(p){
-  const porzellan = p.porzellan ? Math.max(0,p.gaeste)*S('porzellanAufpreis') : 0;
+  const porzellan = p.porzellan ? Math.max(0,p.gaeste)*p.teile*S('porzellanProTeil') : 0;
   const mehrKm = Math.max(0, p.km - S('anfahrtFreiKm'));
   const anfahrt = p.legacy ? 0 : mehrKm*2*S('anfahrtProKm'); // alte Angebote kannten keinen Anfahrtszuschlag
   return { porzellan, mehrKm, anfahrt };
@@ -422,7 +422,7 @@ function currentParams(){
   const gp = String(i.grundpreis??'').trim();
   return {
     gaeste: g, km: num(i.km), grundpreis: gp==='' ? null : num(gp), extras: num(i.extras), nebenkosten: num(i.nebenkosten),
-    gerichte, premium, rabatt: Math.min(100, Math.max(0, num(i.rabatt))), porzellan: !!i.porzellan, anzahlung: i.anzahlung!==false,
+    gerichte, premium, rabatt: Math.min(100, Math.max(0, num(i.rabatt))), porzellan: !!i.porzellan, teile: num(i.teile, 0)>0 ? num(i.teile) : num(i.teileAuto,3), anzahlung: i.anzahlung!==false,
     hauptsaison: istHauptsaison(i.datum), legacy: !!i.legacy,
     stdFelix: i.stdFelix==null || i.stdFelix==='' ? auto : num(i.stdFelix),
     stdPearl: i.stdPearl==null || i.stdPearl==='' ? auto : num(i.stdPearl),
@@ -557,11 +557,13 @@ function renderApp(){
         <div class="field"><label>Rabatt auf Speisen (%)</label><input type="number" inputmode="decimal" min="0" max="100" step="1" id="in-rabatt" value="${i.rabatt}" placeholder="0"></div>
         <div class="field" style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
           <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13.5px;color:var(--cream);cursor:pointer;margin:0;">
-            <input type="checkbox" id="in-porzellan" ${i.porzellan?'checked':''} style="width:18px;height:18px;"> Porzellan (+${fmtEUR(S('porzellanAufpreis'))} p. P.)</label>
+            <input type="checkbox" id="in-porzellan" ${i.porzellan?'checked':''} style="width:18px;height:18px;"> Porzellan (${fmtEUR(S('porzellanProTeil'))} je Teil)</label>
           <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13.5px;color:var(--cream);cursor:pointer;margin:0;">
             <input type="checkbox" id="in-anzahlung" ${i.anzahlung!==false?'checked':''} style="width:18px;height:18px;"> ${fmtNum(S('anzahlungPct'),0)} % Anzahlung</label>
         </div>
       </div>
+      ${i.porzellan ? `<div class="field"><label>Geschirrteile pro Gast</label><input type="number" inputmode="numeric" min="1" step="1" id="in-teile" value="${i.teile}" placeholder="${i.teileAuto}">
+        <div class="hint">Leer = ${i.teileAuto} (${i.eventId?'aus dem Menü des Termins':'Hauptteller, Vorspeise, Dessert'}). Gläser o. Ä. mitzählen.</div></div>` : ''}
       <div class="field-row3">
         <div class="field"><label>Stunden Felix</label><input type="number" inputmode="decimal" min="0" step="0.5" id="in-stdFelix" value="${i.stdFelix??''}"></div>
         <div class="field"><label>Stunden Pearl</label><input type="number" inputmode="decimal" min="0" step="0.5" id="in-stdPearl" value="${i.stdPearl??''}"></div>
@@ -591,7 +593,7 @@ function renderApp(){
         <div class="sub-title" style="margin-top:14px;">Bedingungen im Angebot</div>
         <div class="field">
           <textarea id="set-bedingungen" rows="9" style="width:100%;background:var(--ink);border:1px solid var(--line);color:var(--cream);padding:8px 10px;border-radius:9px;font-size:13px;font-family:'Work Sans',sans-serif;">${escapeHtml(S('bedingungen'))}</textarea>
-          <div class="hint">Ein Absatz pro Zeile. {inkl} = Hauptgerichte im Preis, {anzahlung} = Anzahlung in %. Der Anzahlungs-Absatz entfällt automatisch, wenn bei einem Termin keine Anzahlung verlangt wird. Bitte einmal rechtlich prüfen lassen.</div>
+          <div class="hint">Ein Absatz pro Zeile. {art} = Catering-Art (Foodtruck/Buffet …), {geschirr} = Einweg- bzw. Porzellan-Satz, {inkl} = Hauptgerichte im Preis, {anzahlung} = Anzahlung in %. Der Anzahlungs-Absatz entfällt automatisch, wenn bei einem Termin keine Anzahlung verlangt wird. Bitte einmal rechtlich prüfen lassen.</div>
         </div>
         <button type="button" class="btn ghost sm" id="resetDefaults">Startwerte wiederherstellen</button>
       </details>
@@ -628,7 +630,7 @@ function updateResults(){
   if(p.extras) lines.push(['Vorspeisen/Desserts', p.extras]);
   if(r.rabattBetrag) lines.push([`Rabatt ${fmtNum(p.rabatt)} %`, -r.rabattBetrag]);
   if(r.mindestAktiv) lines.push(['Mindestumsatz-Ausgleich', S('mindestumsatz')-r.nachRabatt]);
-  if(r.porzellan) lines.push(['Porzellan', r.porzellan]);
+  if(r.porzellan) lines.push([`Porzellan (${fmtNum(r.g,0)} Gäste × ${fmtNum(p.teile)} Teile)`, r.porzellan]);
   if(r.anfahrt) lines.push([`Anfahrtszuschlag (${fmtNum(r.mehrKm,0)} km × 2)`, r.anfahrt]);
   lines.push(['Nebenkostenpauschale', p.nebenkosten]);
 
@@ -689,7 +691,7 @@ function loadEvent(id){
   const e = state.events.find(x=>x.id===id);
   state.input.eventId = id || '';
   state.input.legacy = false;
-  if(!e){ render(); return; }
+  if(!e){ state.input.teileAuto = 3; render(); return; }
   const people = num(e.people);
   const dishes = e.dishes || [];
   const isMain = d => d.category!=='vorspeisen' && d.category!=='desserts';
@@ -703,6 +705,10 @@ function loadEvent(id){
   state.input.premium = mains.filter(d=>['Rind','Fisch','Seafood'].includes(d.variant)).length;
   state.input.extras = Math.round(extrasSum*100)/100 || '';
   state.input.nebenkosten = computeNebenkosten(e.art||'Foodtruckcatering', people, e.nebenkostenOverride);
+  // Gleiche Regel wie geschirrTeileAuto() im Kalender
+  const isSoup = d => /suppe|tom-kha|tom-yum/i.test(String(d.itemId||'')+' '+String(d.name||''));
+  state.input.teileAuto = 1 + (dishes.some(d=>d.category==='vorspeisen' && !isSoup(d))?1:0) + (dishes.some(isSoup)?1:0) + (dishes.some(d=>d.category==='desserts')?1:0);
+  state.input.teile = pr.teile ?? '';
   if(pr.modus==='staffel'){
     state.input.grundpreis = pr.grundpreis ?? '';
     state.input.km = pr.km!==undefined && pr.km!=='' ? num(pr.km) : state.input.km;
@@ -749,6 +755,7 @@ function attachAppHandlers(){
     if(p.rabatt) q.set('rabatt', String(p.rabatt));
     if(p.grundpreis!=null && !p.legacy) q.set('grundpreis', String(p.grundpreis));
     q.set('porzellan', p.porzellan ? '1' : '0');
+    if(String(i.teile??'').trim()!=='') q.set('teile', String(p.teile)); // sonst leitet der Kalender die Teile aus dem Menü ab
     q.set('anzahlung', p.anzahlung ? '1' : '0');
     q.set('neben', String(p.nebenkosten));
     q.set('gerichte', String(p.gerichte));
@@ -756,7 +763,9 @@ function attachAppHandlers(){
     q.set('total', String(Math.round(calc(p).bruttoGesamt*100)/100));
     window.location.href = 'index.html?' + q.toString();
   };
-  document.getElementById('in-porzellan').onchange = (ev)=>{ state.input.porzellan = ev.target.checked; updateResults(); };
+  document.getElementById('in-porzellan').onchange = (ev)=>{ state.input.porzellan = ev.target.checked; render(); };
+  const teileEl = document.getElementById('in-teile');
+  if(teileEl) teileEl.oninput = ()=>{ state.input.teile = teileEl.value.trim(); updateResults(); };
   document.getElementById('in-anzahlung').onchange = (ev)=>{ state.input.anzahlung = ev.target.checked; updateResults(); };
   document.querySelectorAll('[data-setting]').forEach(el=>{
     el.oninput = ()=>{
