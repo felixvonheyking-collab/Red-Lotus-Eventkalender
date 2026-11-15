@@ -4339,14 +4339,20 @@ const PREIS_DEFAULTS = {
   staffel1Preis:20, staffel2Ab:150, staffel2Preis:19, staffel3Ab:250, staffel3Preis:18,
   gerichteInklusive:2, aufpreisGericht:2.5, premiumAufpreis:3, porzellanProTeil:1,
   mindestumsatz:1500, anfahrtFreiKm:50, anfahrtProKm:1.5, anzahlungPct:25, portionenProGast:1.5,
+  // Leistungsbeschreibung je Catering-Art (Platzhalter {leistung} in den Bedingungen)
+  leistungFoodtruck: '3 Stunden Essensausgabe aus dem Foodtruck',
+  leistungBuffet: 'Buffet inkl. Aufbau, Warmhalten und Abbau',
+  leistungMinibuffet: 'Lieferung und Aufbau des Buffets',
   bedingungen: [
-    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, 3 Stunden Essensausgabe, Speisen so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte). {geschirr}',
+    'Leistung: {art} mit {inkl} Hauptgerichten inkl. Reis, {leistung}, Speisen so viel jeder möchte (insgesamt ca. {portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte). {geschirr}',
     'Anzahlung: {anzahlung} % des Gesamtbetrags bei Auftragsbestätigung; die Anzahlung wird mit der Schlussrechnung verrechnet.',
     'Gästezahl: Bis 1 Monat vor der Veranstaltung kann die Gästezahl kostenfrei um bis zu 25 % reduziert werden, bis 2 Wochen vorher um bis zu 10 %. Danach ist keine Reduzierung mehr möglich, da der Einkauf bereits erfolgt ist.',
     'Stornierung: Bis 2 Monate vor der Veranstaltung kostenfrei. Danach berechnen wir vom Auftragswert: weniger als 2 Monate vorher 15 %, weniger als 1 Monat vorher 25 %, weniger als 2 Wochen vorher 50 %, in der Woche der Veranstaltung 100 %. Ausgenommen sind Todesfall, schwere Erkrankung oder Geburt im engsten Kreis.'
   ].join('\n')
 };
 const PREMIUM_VARIANTS = ['Rind','Fisch','Seafood'];
+const LEISTUNG_KEY = {'Foodtruckcatering':'leistungFoodtruck','Buffet':'leistungBuffet','Minibuffet mit Lieferung':'leistungMinibuffet'};
+function leistungFuerArt(art){ const k = LEISTUNG_KEY[art]; return k ? String(PR(k)||'').trim() : ''; }
 function PR(k){
   const r = state.preisRegeln || {};
   const v = r[k];
@@ -4397,7 +4403,7 @@ function computeOffer(src){
   const inkl = PR('gerichteInklusive');
   const sonder = parseFloat(String(pr.grundpreis??'').replace(',','.'));
   const hatSonder = !isNaN(sonder) && sonder>0;
-  lines.push({ label:`${artLabel} (${inkl} Hauptgerichte inkl. Reis, 3 Std. Ausgabe)`, qty:people, unit: hatSonder ? sonder : staffelPreis(people) });
+  lines.push({ label:`${artLabel} (Grundpreis: ${inkl} Hauptgerichte inkl. Reis)`, qty:people, unit: hatSonder ? sonder : staffelPreis(people) });
   const extraMains = Math.max(0, mains.length - inkl);
   if(extraMains>0) lines.push({ label:`Aufpreis ${extraMains} weitere${extraMains>1?'':'s'} Hauptgericht${extraMains>1?'e':''}`, qty:people, unit: round2(extraMains*PR('aufpreisGericht')) });
   const premium = mains.filter(d=>PREMIUM_VARIANTS.includes(d.variant)).length;
@@ -4420,7 +4426,7 @@ function computeOffer(src){
   const foodBrutto = lines.reduce((t,l)=>t+l.qty*l.unit, 0);
   if(pr.porzellan){
     const gt = geschirrTeile(src);
-    lines.push({ label:`Porzellangeschirr (${String(gt.anzahl).replace('.',',')} Teile pro Gast${gt.namen?': '+gt.namen.join(', '):''})`, qty: people*gt.anzahl, unit:PR('porzellanProTeil') });
+    lines.push({ label:`Porzellangeschirr (${String(gt.anzahl).replace('.',',')} ${gt.anzahl===1?'Teil':'Teile'} pro Gast${gt.namen?': '+gt.namen.join(', '):''})`, qty: people*gt.anzahl, unit:PR('porzellanProTeil') });
   }
   const km = parseFloat(pr.km)||0;
   const mehrKm = Math.max(0, km - PR('anfahrtFreiKm'));
@@ -4434,16 +4440,18 @@ function bedingungenText(src){
   const pr = (src && src.preis) || {};
   return String(PR('bedingungen')||'').split('\n').map(t=>t.trim()).filter(Boolean)
     .filter(t => !(pr.anzahlung===false && /^Anzahlung/i.test(t)))
+    .map(t => (t.includes('{leistung}') ? t : t.replace(/3 Stunden Essensausgabe/, '{leistung}')))
     .map(t => {
       const art = ART_INVOICE_LABEL[src && src.art] || (src && src.art) || 'Catering';
       const geschirr = pr.porzellan
-        ? `Porzellangeschirr (${String(geschirrTeile(src).anzahl).replace('.',',')} Teile pro Gast) wie aufgeführt.`
+        ? `Porzellangeschirr (${String(geschirrTeile(src).anzahl).replace('.',',')} ${geschirrTeile(src).anzahl===1?'Teil':'Teile'} pro Gast) wie aufgeführt.`
         : 'Plastikfreies Einweggeschirr und Besteck inklusive.';
       // {inkl} = tatsächliche Zahl der Hauptgerichte im Angebot (mind. die inklusiven)
       const nMains = Math.max(((src && src.dishes)||[]).filter(isMainDish).length, PR('gerichteInklusive'));
       const portionen = String(PR('portionenProGast')).replace('.',',');
       return t.replace(/\{inkl\}/g, nMains).replace(/\{anzahlung\}/g, PR('anzahlungPct'))
         .replace(/\{portionen\}/g, portionen)
+        .replace(/\{leistung\}/g, leistungFuerArt(src && src.art) || 'Aufbau und Ausgabe')
         .replace(/mit \d+ Hauptgerichten inkl\. Reis/, `mit ${nMains} Hauptgerichten inkl. Reis`)
         .replace(/\(kalkuliert mit 1,5 Portionen pro Gast\)/, `(insgesamt ca. ${portionen} Portionen pro Gast, verteilt auf alle Hauptgerichte)`)
         .replace(/\{art\}/g, art).replace(/\{geschirr\}/g, geschirr)
