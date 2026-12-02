@@ -458,6 +458,9 @@ button:active{transform:scale(0.96);}
   position:sticky;top:0;z-index:20;
 }
 .reis-banner.show{display:flex;}
+/* REIS- und BOXEN-Banner gemeinsam oben fixiert, untereinander statt übereinander. */
+.alert-stack{position:sticky;top:0;z-index:20;}
+.alert-stack .reis-banner{position:static;}
 .reis-banner button{
   background:#1c1b1a;color:#fff;border:none;padding:7px 12px;border-radius:8px;
   font-size:12.5px;font-weight:700;cursor:pointer;font-family:'Work Sans',sans-serif;
@@ -583,9 +586,15 @@ body.admin-view .app{max-width:640px;margin:0 auto;}
 </style>
 </head>
 <body>
+<div class="alert-stack">
 <div class="reis-banner" id="reisBanner">
   <span>🍚 REIS IST ALLE!</span>
   <button type="button" id="reisClearBtn">✓ Nachgefüllt</button>
+</div>
+<div class="reis-banner" id="boxenBanner">
+  <span>📦 BOXEN/DECKEL SIND LEER!</span>
+  <button type="button" id="boxenClearBtn">✓ Nachgefüllt</button>
+</div>
 </div>
 <div class="layout">
   <div class="app" id="app"></div>
@@ -2171,6 +2180,19 @@ onSnapshot(doc(db, 'alerts', 'reis'), (snap) => {
 if(reisClearBtn) reisClearBtn.onclick = async ()=>{
   try{ await setDoc(doc(db, 'alerts', 'reis'), { active: false }, { merge: true }); }
   catch(e){ console.error('REIS-Alarm konnte nicht quittiert werden:', e); }
+};
+
+// BOXEN/DECKEL-LEER-Alarm: ebenfalls von der Küche ausgelöst, hier Banner + Quittieren.
+const boxenBanner = document.getElementById('boxenBanner');
+const boxenClearBtn = document.getElementById('boxenClearBtn');
+onSnapshot(doc(db, 'alerts', 'boxen'), (snap) => {
+  const active = snap.exists() && snap.data().active;
+  if(boxenBanner) boxenBanner.classList.toggle('show', !!active);
+}, (err) => console.error('BOXEN-Alarm: Verbindung fehlgeschlagen:', err));
+
+if(boxenClearBtn) boxenClearBtn.onclick = async ()=>{
+  try{ await setDoc(doc(db, 'alerts', 'boxen'), { active: false }, { merge: true }); }
+  catch(e){ console.error('BOXEN-Alarm konnte nicht quittiert werden:', e); }
 };
 </script>
 </body>
