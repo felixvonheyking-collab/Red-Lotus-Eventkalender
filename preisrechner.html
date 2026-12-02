@@ -340,6 +340,31 @@ button:active{transform:scale(0.96);}
   padding:4px 9px;border-radius:7px;font-size:12.5px;cursor:pointer;font-family:'Work Sans',sans-serif;
 }
 .katalog-actions button:hover{border-color:var(--gold);}
+/* Katalog nach Gericht gruppiert: Kopfzeile pro Gericht, darunter die
+   Varianten/Toppings (eingerückt). */
+.katalog-group{display:flex;flex-direction:column;gap:4px;}
+.katalog-group-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 2px 2px;font-weight:700;color:var(--gold-soft);font-size:13.5px;
+}
+.katalog-group-head .katalog-actions button{font-weight:400;}
+.katalog-row.variant{margin-left:14px;}
+.katalog-edit{
+  background:var(--ink);border:1px solid var(--gold);border-radius:10px;padding:10px;
+}
+.katalog-edit label{display:block;font-size:11px;letter-spacing:0.04em;text-transform:uppercase;opacity:0.7;margin:8px 0 3px;}
+.katalog-edit label:first-child{margin-top:0;}
+.katalog-edit input[type="text"]{
+  width:100%;background:var(--ink-3);border:1px solid var(--line);color:var(--cream);
+  border-radius:8px;padding:9px 10px;font-size:14px;font-family:'Work Sans',sans-serif;
+}
+.katalog-edit input[type="text"]:focus{outline:none;border-color:var(--gold);}
+.katalog-edit .edit-row{display:flex;gap:8px;}
+.katalog-edit .edit-row > div{flex:1;}
+.katalog-edit .edit-row label:first-child{margin-top:8px;}
+.katalog-edit .edit-check{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12.5px;opacity:0.85;text-transform:none;letter-spacing:0;}
+.katalog-edit .edit-buttons{display:flex;gap:8px;margin-top:10px;}
+.katalog-edit .edit-buttons .btn{margin-top:0;}
 .add-dish-form{background:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:6px;}
 .add-dish-form input[type="text"]{
   width:100%;background:var(--ink-3);border:1px solid var(--line);color:var(--cream);
@@ -796,6 +821,51 @@ function allCatalogItemsFrom(catalog){
   ];
 }
 
+/* Gerichtname und Variante/Topping stecken gemeinsam im Namen, getrennt
+   durch " – " (z. B. "Kimchi Udon – Bacon"). Alle Einträge mit demselben
+   Gerichtnamen landen automatisch in EINEM Reiter/einer Spalte —
+   so lassen sich Gerichte zusammenfassen, indem man ihnen beim Bearbeiten
+   denselben Gerichtnamen gibt. */
+const NAME_SEP = ' – ';
+function splitDishName(name){
+  const s = String(name || '');
+  const i = s.indexOf(NAME_SEP);
+  if(i < 0) return { title: s.trim(), variant: '' };
+  return { title: s.slice(0, i).trim(), variant: s.slice(i + NAME_SEP.length).trim() };
+}
+function joinDishName(title, variant){
+  // Gedankenstrich im Gerichtnamen würde die Trennung durcheinanderbringen.
+  const t = String(title || '').replace(/\s+–\s+/g, ' - ').trim();
+  const v = String(variant || '').trim();
+  return v ? t + NAME_SEP + v : t;
+}
+function dishGroupKey(name){ return splitDishName(name).title.toLowerCase(); }
+/* group-Kennung (wird als dishId an die Küche mitgeschickt): gleiche
+   Kennung wie andere Einträge mit demselben Gerichtnamen, sonst neu. */
+function groupIdForTitle(title, excludeId){
+  const key = String(title || '').trim().toLowerCase();
+  const twin = state.catalog.dishes.find(d => d.id !== excludeId && d.group && dishGroupKey(d.name) === key);
+  return twin ? twin.group : ('g-' + (slugify(title) || uid()));
+}
+/* Einträge nach Gerichtname bündeln (Reihenfolge = erstes Auftreten). */
+function groupByDishTitle(list){
+  const cols = [];
+  const byKey = {};
+  list.forEach(b=>{
+    const key = dishGroupKey(b.name);
+    if(!byKey[key]){
+      byKey[key] = { title: splitDishName(b.name).title, entries: [] };
+      cols.push(byKey[key]);
+    }
+    byKey[key].entries.push(b);
+  });
+  return cols;
+}
+function dishVariantLabel(name){
+  const p = splitDishName(name);
+  return p.variant || p.title;
+}
+
 /* ============================= TAGESAUSWAHL (Bausteine) =============================
    Vor Betriebsbeginn wählt Felix aus dem Katalog der aktuellen Marke die
    heutigen Gerichte aus (in "⚙ Tagesauswahl") — ohne Obergrenze. counted
@@ -903,7 +973,9 @@ let state = {
   catalog: INITIAL_CATALOG,   // { dishes:[...], specials:[...] } der aktuellen Marke
   activeBausteinIds: loadActiveBausteine(INITIAL_BRAND, INITIAL_CATALOG), // heutige Tagesauswahl
   dishAdminTab: 'auswahl',   // 'auswahl' (Tagesauswahl) oder 'katalog' (Gerichte/Preise verwalten)
-  newDishName: '', newDishPrice: '', newDishKlein: '', newDishCounted: true,
+  newDishName: '', newDishVariant: '', newDishPrice: '', newDishKlein: '', newDishCounted: true,
+  // Katalog: gerade geöffnetes Bearbeiten-Formular (immer nur eins gleichzeitig)
+  editingDishId: null, editingSpecialId: null, editingGroupKey: null,
   newSpecialName: '', newSpecialPrice: '',
 
   // 'togo' oder 'hier' — gilt für die ganze aktuelle Bestellung, steht nach
@@ -988,25 +1060,15 @@ function renderDishQuickGrid(){
   // "Pad Thai – …") landen in EINER Spalte, darin untereinander alle
   // Varianten × Größen (Huhn normal, Huhn klein, Tofu normal, Tofu klein …).
   // Einträge ohne group (Specials, freie Gerichte) bekommen je eine eigene Spalte.
-  const cols = [];
-  const colByKey = {};
-  active.forEach(b=>{
-    const key = b.group || b.id;
-    if(!colByKey[key]){
-      // Spaltentitel: gemeinsamer Gerichtsname vor dem " – " (falls vorhanden).
-      const title = b.group && b.name.includes(' – ') ? b.name.split(' – ')[0] : b.name;
-      colByKey[key] = { title, entries: [] };
-      cols.push(colByKey[key]);
-    }
-    colByKey[key].entries.push(b);
-  });
+  // Gleicher Gerichtname (vor dem " – ") = gleiche Spalte.
+  const cols = groupByDishTitle(active);
 
   const colHtml = cols.map(col=>{
     const buttons = col.entries.map(b=>{
       const cls = `dish-btn ${dishTagClass(b.name)} ${dishProteinBorderClass(b.name)}`;
       // Button-Beschriftung: nur der Varianten-Teil (nach " – "), der
       // Gerichtsname steht schon im Spaltenkopf.
-      const variantLabel = (b.group && b.name.includes(' – ')) ? b.name.split(' – ').slice(1).join(' – ') : b.name;
+      const variantLabel = dishVariantLabel(b.name);
       if(b.type === 'single' || b.kleinPrice == null){
         return `<button type="button" class="${cls}" data-add-baustein="${b.id}" data-size="normal">${escapeHtmlPR(variantLabel)}<br><b>${fmtEUR(b.price)}</b></button>`;
       }
@@ -1033,23 +1095,13 @@ function renderAuswahlTab(){
   // die Varianten. Getrennte Abschnitte für Hauptgerichte, Extra-Gerichte
   // und Specials — statt einem einzigen langen Raster.
   const buildCols = (list, type) => {
-    const cols = [];
-    const colByKey = {};
-    list.forEach(b=>{
-      const key = b.group || b.id;
-      if(!colByKey[key]){
-        const title = b.group && b.name.includes(' – ') ? b.name.split(' – ')[0] : b.name;
-        colByKey[key] = { title, entries: [] };
-        cols.push(colByKey[key]);
-      }
-      colByKey[key].entries.push({ ...b, type });
-    });
+    const cols = groupByDishTitle(list.map(b => ({ ...b, type })));
     return cols.map(col=>`
       <div class="dish-col">
         <div class="dish-col-title">${escapeHtmlPR(col.title)}</div>
         ${col.entries.map(b=>{
           const on = state.activeBausteinIds.includes(b.id);
-          const label = (b.group && b.name.includes(' – ')) ? b.name.split(' – ').slice(1).join(' – ') : b.name;
+          const label = dishVariantLabel(b.name);
           const priceLine = (b.type === 'single' || b.kleinPrice == null) ? fmtEUR(b.price) : `${fmtEUR(b.price)} / ${fmtEUR(b.kleinPrice)} (Klein)`;
           return `
           <div class="dish-cell">
@@ -1075,22 +1127,74 @@ function renderAuswahlTab(){
     ${specials.length ? `<div class="sub-title">Specials (Getränke/Desserts)</div><div class="dish-cols">${buildCols(specials,'single')}</div>` : ''}
   `;
 }
-function renderKatalogTab(){
+function priceToInput(n){ return n != null ? Number(n).toFixed(2).replace('.', ',') : ''; }
+function renderDishEditForm(d){
+  const p = splitDishName(d.name);
   return `
+    <div class="katalog-edit">
+      <label for="editDishTitle">Gericht</label>
+      <input type="text" id="editDishTitle" list="dishTitleList" value="${escapeHtmlPR(p.title)}" placeholder="z. B. Kimchi Udon">
+      <label for="editDishVariant">Variante / Topping (optional)</label>
+      <input type="text" id="editDishVariant" value="${escapeHtmlPR(p.variant)}" placeholder="z. B. Bacon, Hähnchen, Veggie">
+      <div class="edit-row">
+        <div><label for="editDishPrice">Preis</label><input type="text" inputmode="decimal" id="editDishPrice" value="${priceToInput(d.price)}"></div>
+        <div><label for="editDishKlein">Klein (optional)</label><input type="text" inputmode="decimal" id="editDishKlein" value="${priceToInput(d.kleinPrice)}"></div>
+      </div>
+      <label class="edit-check"><input type="checkbox" id="editDishCounted" ${d.counted?'checked':''}> Hauptgericht (sonst Extra-Gericht wie Salat/Suppe)</label>
+      <div class="edit-buttons">
+        <button type="button" class="btn" data-save-dish="${d.id}">Speichern</button>
+        <button type="button" class="btn ghost" data-cancel-edit>Abbrechen</button>
+      </div>
+    </div>`;
+}
+function renderDishRow(d, inGroup){
+  if(state.editingDishId === d.id) return renderDishEditForm(d);
+  const label = inGroup ? dishVariantLabel(d.name) : d.name;
+  return `
+    <div class="katalog-row${inGroup?' variant':''}">
+      <span class="katalog-name">${escapeHtmlPR(label)}${d.counted?'':' · extra'}</span>
+      <span class="katalog-price">${fmtEUR(d.price)}${d.kleinPrice!=null ? ' / '+fmtEUR(d.kleinPrice)+' (Klein)' : ''}</span>
+      <span class="katalog-actions">
+        <button type="button" data-edit-dish="${d.id}" title="Name und Preis bearbeiten">✎</button>
+        <button type="button" data-del-dish="${d.id}" title="Löschen">✕</button>
+      </span>
+    </div>`;
+}
+function renderKatalogDishes(){
+  const groups = groupByDishTitle(state.catalog.dishes);
+  if(!groups.length) return '<div class="empty-state">Noch keine Gerichte im Katalog.</div>';
+  return groups.map(g=>{
+    const key = g.title.toLowerCase();
+    const single = g.entries.length === 1 && !splitDishName(g.entries[0].name).variant;
+    if(single) return renderDishRow(g.entries[0], false);
+    const head = state.editingGroupKey === key ? `
+      <div class="katalog-edit">
+        <label for="editGroupTitle">Gericht umbenennen (gilt für alle ${g.entries.length} Varianten)</label>
+        <input type="text" id="editGroupTitle" list="dishTitleList" value="${escapeHtmlPR(g.title)}">
+        <div class="edit-buttons">
+          <button type="button" class="btn" data-save-group="${escapeHtmlPR(key)}">Speichern</button>
+          <button type="button" class="btn ghost" data-cancel-edit>Abbrechen</button>
+        </div>
+      </div>` : `
+      <div class="katalog-group-head">
+        <span>${escapeHtmlPR(g.title)}</span>
+        <span class="katalog-actions"><button type="button" data-edit-group="${escapeHtmlPR(key)}" title="Gericht umbenennen">✎ Name</button></span>
+      </div>`;
+    return `<div class="katalog-group">${head}${g.entries.map(d=>renderDishRow(d, true)).join('')}</div>`;
+  }).join('');
+}
+function renderKatalogTab(){
+  const titles = [...new Set(state.catalog.dishes.map(d=>splitDishName(d.name).title))];
+  return `
+    <datalist id="dishTitleList">${titles.map(t=>`<option value="${escapeHtmlPR(t)}"></option>`).join('')}</datalist>
     <div class="sub-title">Gerichte (${escapeHtmlPR(BRANDS.find(b=>b.id===state.brand).name)})</div>
+    <div class="hint">Gleicher Gerichtname = ein gemeinsamer Reiter. Zum Zusammenfassen bei ✎ denselben Gerichtnamen wählen und die Variante eintragen (z. B. Kimchi Udon → Bacon / Hähnchen / Veggie).</div>
     <div class="katalog-list">
-      ${state.catalog.dishes.map(d=>`
-        <div class="katalog-row">
-          <span class="katalog-name">${escapeHtmlPR(d.name)}${d.counted?'':' · extra'}</span>
-          <span class="katalog-price">${fmtEUR(d.price)}${d.kleinPrice!=null ? ' / '+fmtEUR(d.kleinPrice)+' (Klein)' : ''}</span>
-          <span class="katalog-actions">
-            <button type="button" data-edit-dish="${d.id}" title="Preis ändern">✎</button>
-            <button type="button" data-del-dish="${d.id}" title="Löschen">✕</button>
-          </span>
-        </div>`).join('') || '<div class="empty-state">Noch keine Gerichte im Katalog.</div>'}
+      ${renderKatalogDishes()}
     </div>
     <div class="add-dish-form">
-      <input type="text" id="newDishName" placeholder="Name, z. B. Banh Mi Ente" value="${escapeHtmlPR(state.newDishName)}">
+      <input type="text" id="newDishName" list="dishTitleList" placeholder="Gericht, z. B. Kimchi Udon" value="${escapeHtmlPR(state.newDishName)}">
+      <input type="text" id="newDishVariant" placeholder="Variante / Topping (optional), z. B. Bacon" value="${escapeHtmlPR(state.newDishVariant)}" style="margin-top:6px;">
       <div class="add-price-row" style="margin-top:6px;">
         <input type="text" inputmode="decimal" id="newDishPrice" placeholder="Preis, z. B. 9,90" value="${state.newDishPrice}">
         <input type="text" inputmode="decimal" id="newDishKlein" placeholder="Klein (optional)" value="${state.newDishKlein}">
@@ -1103,12 +1207,22 @@ function renderKatalogTab(){
 
     <div class="sub-title" style="margin-top:18px;">Specials (Getränke/Desserts)</div>
     <div class="katalog-list">
-      ${state.catalog.specials.map(s=>`
+      ${state.catalog.specials.map(s=> state.editingSpecialId === s.id ? `
+        <div class="katalog-edit">
+          <label for="editSpecialName">Name</label>
+          <input type="text" id="editSpecialName" value="${escapeHtmlPR(s.name)}">
+          <label for="editSpecialPrice">Preis</label>
+          <input type="text" inputmode="decimal" id="editSpecialPrice" value="${priceToInput(s.price)}">
+          <div class="edit-buttons">
+            <button type="button" class="btn" data-save-special="${s.id}">Speichern</button>
+            <button type="button" class="btn ghost" data-cancel-edit>Abbrechen</button>
+          </div>
+        </div>` : `
         <div class="katalog-row">
           <span class="katalog-name">${escapeHtmlPR(s.name)}</span>
           <span class="katalog-price">${fmtEUR(s.price)}</span>
           <span class="katalog-actions">
-            <button type="button" data-edit-special="${s.id}" title="Preis ändern">✎</button>
+            <button type="button" data-edit-special="${s.id}" title="Name und Preis bearbeiten">✎</button>
             <button type="button" data-del-special="${s.id}" title="Löschen">✕</button>
           </span>
         </div>`).join('') || '<div class="empty-state">Noch keine Specials im Katalog.</div>'}
@@ -1480,6 +1594,7 @@ function attachHandlers(){
     state.brand = id;
     saveBrand(id);
     state.catalog = loadCatalog(id);
+    state.editingDishId = null; state.editingSpecialId = null; state.editingGroupKey = null;
     state.activeBausteinIds = loadActiveBausteine(id, state.catalog);
     render();
   });
@@ -1531,26 +1646,83 @@ function attachHandlers(){
   });
 
   // Katalog verwalten: Gerichte bearbeiten/löschen/hinzufügen.
+  // Bearbeiten öffnet ein Formular direkt in der Liste (Gericht, Variante,
+  // Preise, Hauptgericht). Immer nur ein Formular gleichzeitig offen.
+  const closeEdits = ()=>{ state.editingDishId = null; state.editingSpecialId = null; state.editingGroupKey = null; };
   document.querySelectorAll('[data-edit-dish]').forEach(btn=>btn.onclick=()=>{
-    const d = state.catalog.dishes.find(x=>x.id===btn.dataset.editDish);
+    closeEdits();
+    state.editingDishId = btn.dataset.editDish;
+    render();
+    const el = document.getElementById('editDishTitle');
+    if(el) el.focus();
+  });
+  document.querySelectorAll('[data-edit-group]').forEach(btn=>btn.onclick=()=>{
+    closeEdits();
+    state.editingGroupKey = btn.dataset.editGroup;
+    render();
+    const el = document.getElementById('editGroupTitle');
+    if(el) el.focus();
+  });
+  document.querySelectorAll('[data-edit-special]').forEach(btn=>btn.onclick=()=>{
+    closeEdits();
+    state.editingSpecialId = btn.dataset.editSpecial;
+    render();
+    const el = document.getElementById('editSpecialName');
+    if(el) el.focus();
+  });
+  document.querySelectorAll('[data-cancel-edit]').forEach(btn=>btn.onclick=()=>{
+    closeEdits();
+    render();
+  });
+  document.querySelectorAll('[data-save-dish]').forEach(btn=>btn.onclick=()=>{
+    const d = state.catalog.dishes.find(x=>x.id===btn.dataset.saveDish);
     if(!d) return;
-    const newPriceStr = prompt('Neuer Preis für "' + d.name + '" (Normal):', String(d.price).replace('.',','));
-    if(newPriceStr === null) return;
-    const newPrice = parseEntry(newPriceStr);
-    if(newPrice <= 0){ alert('Ungültiger Preis.'); return; }
-    d.price = newPrice;
-    const kleinDefault = d.kleinPrice != null ? String(d.kleinPrice).replace('.',',') : '';
-    const kleinStr = prompt('Klein-Preis für "' + d.name + '" (leer lassen = kein Klein-Preis):', kleinDefault);
-    if(kleinStr !== null){
-      const kleinTrim = kleinStr.trim();
-      if(kleinTrim === ''){
-        d.kleinPrice = null;
-      } else {
-        const kleinVal = parseEntry(kleinTrim);
-        if(kleinVal > 0) d.kleinPrice = kleinVal;
-      }
-    }
+    const title = document.getElementById('editDishTitle').value.trim();
+    const variant = document.getElementById('editDishVariant').value.trim();
+    const price = parseEntry(document.getElementById('editDishPrice').value.trim());
+    const kleinTrim = document.getElementById('editDishKlein').value.trim();
+    const kleinVal = kleinTrim ? parseEntry(kleinTrim) : 0;
+    if(!title){ alert('Bitte einen Gerichtnamen eingeben.'); return; }
+    if(price <= 0){ alert('Ungültiger Preis.'); return; }
+    if(kleinTrim && kleinVal <= 0){ alert('Ungültiger Klein-Preis (leer lassen = kein Klein-Preis).'); return; }
+    const titleChanged = dishGroupKey(d.name) !== title.toLowerCase();
+    d.name = joinDishName(title, variant);
+    if(titleChanged || !d.group) d.group = groupIdForTitle(title, d.id);
+    d.price = price;
+    d.kleinPrice = kleinVal > 0 ? kleinVal : null;
+    d.counted = document.getElementById('editDishCounted').checked;
     saveCatalog(state.brand, state.catalog);
+    closeEdits();
+    render();
+  });
+  document.querySelectorAll('[data-save-group]').forEach(btn=>btn.onclick=()=>{
+    const key = btn.dataset.saveGroup;
+    const title = document.getElementById('editGroupTitle').value.trim();
+    if(!title){ alert('Bitte einen Gerichtnamen eingeben.'); return; }
+    const members = state.catalog.dishes.filter(d=>dishGroupKey(d.name)===key);
+    const memberIds = members.map(d=>d.id);
+    // Heißt schon ein anderes Gericht so, werden beide zu einem Reiter zusammengefasst.
+    const twin = state.catalog.dishes.find(d=>!memberIds.includes(d.id) && d.group && dishGroupKey(d.name)===title.toLowerCase());
+    const gid = twin ? twin.group : ((members[0] && members[0].group) || ('g-' + (slugify(title) || uid())));
+    members.forEach(d=>{
+      d.name = joinDishName(title, splitDishName(d.name).variant);
+      d.group = gid;
+    });
+    saveCatalog(state.brand, state.catalog);
+    closeEdits();
+    render();
+  });
+  document.querySelectorAll('[data-save-special]').forEach(btn=>btn.onclick=()=>{
+    const s = state.catalog.specials.find(x=>x.id===btn.dataset.saveSpecial);
+    if(!s) return;
+    const name = document.getElementById('editSpecialName').value.trim();
+    const price = parseEntry(document.getElementById('editSpecialPrice').value.trim());
+    if(!name){ alert('Bitte einen Namen eingeben.'); return; }
+    if(price <= 0){ alert('Ungültiger Preis.'); return; }
+    s.name = name;
+    s.price = price;
+    saveCatalog(state.brand, state.catalog);
+    closeEdits();
     render();
   });
   document.querySelectorAll('[data-del-dish]').forEach(btn=>btn.onclick=()=>{
@@ -1565,6 +1737,8 @@ function attachHandlers(){
   });
   const newDishNameInput = document.getElementById('newDishName');
   if(newDishNameInput) newDishNameInput.oninput = ()=>{ state.newDishName = newDishNameInput.value; };
+  const newDishVariantInput = document.getElementById('newDishVariant');
+  if(newDishVariantInput) newDishVariantInput.oninput = ()=>{ state.newDishVariant = newDishVariantInput.value; };
   const newDishPriceInput = document.getElementById('newDishPrice');
   if(newDishPriceInput) newDishPriceInput.oninput = ()=>{ state.newDishPrice = newDishPriceInput.value; };
   const newDishKleinInput = document.getElementById('newDishKlein');
@@ -1577,32 +1751,23 @@ function attachHandlers(){
     const price = parseEntry(state.newDishPrice);
     const kleinTrim = state.newDishKlein.trim();
     const kleinVal = kleinTrim ? parseEntry(kleinTrim) : 0;
-    if(!name || price<=0){ alert('Bitte Name und einen gültigen Preis eingeben.'); return; }
+    if(!name || price<=0){ alert('Bitte Gericht und einen gültigen Preis eingeben.'); return; }
+    // Variante gesetzt oder Gericht gibt es schon → landet im selben Reiter.
+    const id = 'custom-' + uid();
     state.catalog.dishes.push({
-      id: 'custom-' + uid(),
-      name,
+      id,
+      name: joinDishName(name, state.newDishVariant),
       price,
       kleinPrice: kleinVal > 0 ? kleinVal : null,
       counted: state.newDishCounted,
-      group: null
+      group: groupIdForTitle(name, id)
     });
     saveCatalog(state.brand, state.catalog);
-    state.newDishName = ''; state.newDishPrice = ''; state.newDishKlein = ''; state.newDishCounted = true;
+    state.newDishName = ''; state.newDishVariant = ''; state.newDishPrice = ''; state.newDishKlein = ''; state.newDishCounted = true;
     render();
   };
 
   // Katalog verwalten: Specials bearbeiten/löschen/hinzufügen.
-  document.querySelectorAll('[data-edit-special]').forEach(btn=>btn.onclick=()=>{
-    const s = state.catalog.specials.find(x=>x.id===btn.dataset.editSpecial);
-    if(!s) return;
-    const newPriceStr = prompt('Neuer Preis für "' + s.name + '":', String(s.price).replace('.',','));
-    if(newPriceStr === null) return;
-    const newPrice = parseEntry(newPriceStr);
-    if(newPrice <= 0){ alert('Ungültiger Preis.'); return; }
-    s.price = newPrice;
-    saveCatalog(state.brand, state.catalog);
-    render();
-  });
   document.querySelectorAll('[data-del-special]').forEach(btn=>btn.onclick=()=>{
     const s = state.catalog.specials.find(x=>x.id===btn.dataset.delSpecial);
     if(!s) return;
