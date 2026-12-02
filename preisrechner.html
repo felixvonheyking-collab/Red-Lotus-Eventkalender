@@ -662,9 +662,8 @@ const LEGACY_DISH_GROUPS = [
     kleinPrices: LEGACY_GENERIC_KLEIN,
     variants: [
       { label: 'Bacon/Chicken', price: 10.90, vegan: false },
-      { label: 'Bacon/Chicken mit Ei', price: 11.90, vegan: false },
-      { label: 'Tofu', price: 9.40, vegan: true },
-      { label: 'Tofu mit Ei', price: 10.40, vegan: true }
+      { label: 'Tofu', price: 9.40, vegan: true }
+      // „mit Ei“ ist kein eigener Eintrag mehr, sondern der 🥚-Button am Posten (siehe EI_AUFPREIS).
     ]
   },
   {
@@ -799,13 +798,39 @@ function playFeedback(){
   }catch(e){ /* Feedback ist nur ein Extra, still ignorieren wenn nicht möglich */ }
 }
 
+/* Ei als Zusatz NUR bei Kimchi Udon: statt eigener „mit Ei“-Varianten gibt
+   es am Bestellposten einen kleinen 🥚-Button (+EI_AUFPREIS, Vermerk
+   „+ Ei“ im Namen, damit die Küche es sieht). */
+const EI_AUFPREIS = 1.00;
+const EI_SUFFIX = ' + Ei';
+function isKimchiUdon(label){ return /kimchi\s*udon/i.test(String(label || '')); }
+/* Alte „… mit Ei“-Einträge bei Kimchi Udon einmalig aus dem gespeicherten
+   Katalog entfernen (inkl. Tagesauswahl). */
+function dropKimchiEggVariants(brandId, catalog){
+  const flag = 'redlotus_preisrechner_kimchi_ei_v1_' + brandId;
+  try{ if(localStorage.getItem(flag)) return catalog; }catch(e){ return catalog; }
+  const drop = catalog.dishes.filter(d => isKimchiUdon(d.name) && /\bmit\s+ei\s*$/i.test(d.name)).map(d => d.id);
+  if(drop.length){
+    catalog.dishes = catalog.dishes.filter(d => !drop.includes(d.id));
+    try{
+      localStorage.setItem(catalogKey(brandId), JSON.stringify(catalog));
+      const rawActive = localStorage.getItem('redlotus_preisrechner_tagesauswahl_' + brandId);
+      if(rawActive){
+        const arr = JSON.parse(rawActive);
+        if(Array.isArray(arr)) localStorage.setItem('redlotus_preisrechner_tagesauswahl_' + brandId, JSON.stringify(arr.filter(id => !drop.includes(id))));
+      }
+    }catch(e){ console.warn('Kimchi-Ei-Bereinigung fehlgeschlagen:', e); }
+  }
+  try{ localStorage.setItem(flag, '1'); }catch(e){}
+  return catalog;
+}
 function catalogKey(brandId){ return 'redlotus_preisrechner_katalog_' + brandId; }
 function loadCatalog(brandId){
   try{
     const raw = localStorage.getItem(catalogKey(brandId));
     if(raw){
       const parsed = JSON.parse(raw);
-      if(parsed && Array.isArray(parsed.dishes) && Array.isArray(parsed.specials)) return parsed;
+      if(parsed && Array.isArray(parsed.dishes) && Array.isArray(parsed.specials)) return dropKimchiEggVariants(brandId, parsed);
     }
   }catch(e){ console.warn('Katalog konnte nicht geladen werden:', e); }
   return defaultCatalog(brandId);
@@ -1329,6 +1354,7 @@ function render(){
             <span style="display:flex;align-items:center;gap:8px;">
               <button type="button" class="item-box-btn ${it.box?'set':''}" data-cycle-box="${it.id}" title="Eigene Box">${it.box==='eigene' ? '🥡 eigene Box' : '📦 Box?'}</button>
               <button type="button" class="item-king-btn ${it.king?'set':''}" data-toggle-king="${it.id}" title="King Kong">👑</button>
+              ${isKimchiUdon(it.label) ? `<button type="button" class="item-king-btn ${it.egg?'set':''}" data-toggle-egg="${it.id}" title="Ei hinzufügen (+${fmtEUR(EI_AUFPREIS)})">🥚 Ei</button>` : ''}
               <span class="price">${fmtEUR(it.price)}</span>
               <button type="button" data-del-item="${it.id}" title="Entfernen">✕</button>
             </span>
@@ -1508,6 +1534,21 @@ function attachHandlers(){
     const it = state.items.find(x=>x.id===btn.dataset.toggleKing);
     if(!it) return;
     it.king = !it.king;
+    render();
+  });
+
+  // 🥚 Ei nur bei Kimchi Udon: Aufpreis + Vermerk „+ Ei“ im Postennamen.
+  document.querySelectorAll('[data-toggle-egg]').forEach(btn=>btn.onclick=()=>{
+    const it = state.items.find(x=>x.id===btn.dataset.toggleEgg);
+    if(!it) return;
+    it.egg = !it.egg;
+    if(it.egg){
+      it.price = Math.round((it.price + EI_AUFPREIS) * 100) / 100;
+      it.label = (it.label || '') + EI_SUFFIX;
+    } else {
+      it.price = Math.round((it.price - EI_AUFPREIS) * 100) / 100;
+      if(it.label && it.label.endsWith(EI_SUFFIX)) it.label = it.label.slice(0, -EI_SUFFIX.length);
+    }
     render();
   });
 
