@@ -240,6 +240,44 @@ button.link-chip.active{background:var(--gold);color:var(--ink);border-color:var
 }
 .mine-star.active{opacity:1;border-color:var(--gold);background:var(--gold);color:var(--ink);}
 
+/* „Heute am Truck“: ausverkauft-Schalter (unten rechts an aktiven Gerichten
+   in der Tagesauswahl) und die Darstellung ausverkaufter Gerichte. */
+.soldout-toggle{
+  position:absolute;bottom:-5px;right:-5px;height:20px;border-radius:10px;padding:0 7px;
+  background:var(--ink);border:2px solid var(--line);color:var(--cream);opacity:0.7;
+  font-size:10px;cursor:pointer;line-height:1;z-index:1;font-family:'Work Sans',sans-serif;
+}
+.soldout-toggle.active{opacity:1;border-color:#e06666;background:#e06666;color:#1c1b1a;}
+.dish-btn.sold-out{opacity:0.45;text-decoration:line-through;}
+
+/* Cloud-Leiste und „Heute am Truck“-Box im Reiter Tagesauswahl */
+.cloud-bar,.heute-box{
+  background:var(--ink-3);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;margin-bottom:12px;font-size:13px;
+}
+.cloud-bar .cloud-row,.heute-box .heute-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.cloud-bar .cloud-text{flex:1;min-width:180px;}
+.cloud-bar .cloud-warn{color:#f2c27a;}
+.cloud-bar .cloud-err{color:#f19a9a;}
+.cloud-bar .btn,.heute-box .btn{width:auto;margin-top:0;padding:8px 12px;font-size:13px;}
+.cloud-login{display:flex;flex-direction:column;gap:6px;margin-top:10px;}
+.cloud-login input,.heute-box input[type="text"]{
+  background:var(--ink);border:1px solid var(--line);color:var(--cream);
+  border-radius:8px;padding:9px 10px;font-size:14px;font-family:'Work Sans',sans-serif;
+}
+.cloud-login input:focus,.heute-box input[type="text"]:focus{outline:none;border-color:var(--gold);}
+.cloud-login .cloud-login-buttons{display:flex;flex-wrap:wrap;gap:8px;}
+.heute-box .heute-title{font-weight:600;color:var(--gold-soft);margin-bottom:8px;}
+.heute-open-btn{
+  border-radius:20px;padding:8px 14px;font-size:14px;cursor:pointer;
+  background:transparent;border:2px solid var(--line);color:var(--cream);font-family:'Work Sans',sans-serif;
+}
+.heute-open-btn.is-open{background:#5c8362;border-color:#5c8362;color:#fff;}
+.heute-box .heute-row + .heute-row{margin-top:8px;}
+.heute-box input[type="text"]{flex:1;min-width:160px;}
+.heute-box label.heute-check{display:flex;align-items:center;gap:6px;font-size:13px;}
+.heute-box a{color:var(--gold-soft);font-size:13px;}
+
 /* Gerichte-Spalten: eine Spalte pro Gericht (z. B. Pad Thai), darin
    untereinander alle Varianten × Größen (Huhn normal, Huhn klein, Tofu
    normal, Tofu klein, …) — so liegt alles zu einem Gericht beieinander
@@ -847,6 +885,7 @@ function loadCatalog(brandId){
 function saveCatalog(brandId, catalog){
   try{ localStorage.setItem(catalogKey(brandId), JSON.stringify(catalog)); }
   catch(e){ console.warn('Katalog konnte nicht gespeichert werden:', e); }
+  markLocalChange(brandId);
 }
 function allCatalogItemsFrom(catalog){
   return [
@@ -932,6 +971,215 @@ function loadActiveBausteine(brandId, catalog){
 function saveActiveBausteine(){
   try{ localStorage.setItem(activeKey(state.brand), JSON.stringify(state.activeBausteinIds)); }
   catch(e){ console.warn('Tagesauswahl konnte nicht gespeichert werden:', e); }
+  markLocalChange(state.brand);
+}
+
+/* ============================= CLOUD-SYNC & „HEUTE AM TRUCK“ =============================
+   Katalog, Tagesauswahl und der Tagesstatus (offen, Standort, ausverkauft,
+   Preise zeigen) liegen zusätzlich in Firestore unter website/truck_<marke>.
+   Lesen darf jeder (Kassen-Tablets ohne Login, die öffentliche Seite
+   heute.html), schreiben nur ein angemeldetes Team-Konto — das deckt die
+   bestehende Regel für website/* in firestore.rules ab.
+   Lokal bleibt alles in localStorage, der Preisrechner läuft also auch
+   offline weiter. Bei Abweichungen gewinnt der jüngere Stand (updatedAtMs).
+   „Meine Posten“ (⭐) bleibt bewusst pro Gerät und wird nicht übertragen.
+   Die Firebase-Seite (Login, Lesen, Schreiben) steht im Modul-Skript unten
+   als window.truckCloud; es meldet sich über window.prCloudBridge zurück. */
+var prCloud = { user: '', team: false, docExists: null, lastSyncAt: 0, saving: false, error: '', localOnly: false, loginOpen: false, loginMail: '' };
+function berlinToday(){ return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); }
+function heuteKey(brandId){ return 'redlotus_preisrechner_heute_' + brandId; }
+function defaultHeute(){ return { open: false, openDate: '', location: '', soldOut: [], soldOutDate: '', showPrices: false }; }
+function loadHeute(brandId){
+  try{
+    const raw = localStorage.getItem(heuteKey(brandId));
+    if(raw){
+      const h = JSON.parse(raw);
+      if(h && typeof h === 'object') return { ...defaultHeute(), ...h, soldOut: Array.isArray(h.soldOut) ? h.soldOut : [] };
+    }
+  }catch(e){ console.warn('Heute-Status konnte nicht geladen werden:', e); }
+  return defaultHeute();
+}
+function writeLocalHeute(brandId, h){
+  try{ localStorage.setItem(heuteKey(brandId), JSON.stringify(h)); }
+  catch(e){ console.warn('Heute-Status konnte nicht gespeichert werden:', e); }
+}
+function saveHeute(){ writeLocalHeute(state.brand, state.heute); markLocalChange(state.brand); }
+// „Offen“ und „ausverkauft“ gelten nur für den Tag, an dem sie gesetzt
+// wurden — am nächsten Morgen ist der Truck automatisch „geschlossen“ und
+// nichts mehr ausverkauft, auch wenn abends keiner zurückgesetzt hat.
+function isOpenToday(h){ return !!(h && h.open && h.openDate === berlinToday()); }
+function soldOutToday(h){ return (h && h.soldOutDate === berlinToday() && Array.isArray(h.soldOut)) ? h.soldOut : []; }
+
+function syncMetaKey(brandId){ return 'redlotus_preisrechner_sync_' + brandId; }
+function loadSyncMeta(brandId){
+  try{ const m = JSON.parse(localStorage.getItem(syncMetaKey(brandId)) || 'null'); if(m && typeof m.localChangedAt === 'number') return m; }catch(e){}
+  return { localChangedAt: 0 };
+}
+function saveSyncMeta(brandId, m){ try{ localStorage.setItem(syncMetaKey(brandId), JSON.stringify(m)); }catch(e){} }
+
+var prPushTimers = {};
+function markLocalChange(brandId){
+  const m = loadSyncMeta(brandId);
+  m.localChangedAt = Date.now();
+  saveSyncMeta(brandId, m);
+  schedulePush(brandId);
+}
+function schedulePush(brandId){
+  if(!prCloud.team || !window.truckCloud){ prCloud.localOnly = true; return; }
+  clearTimeout(prPushTimers[brandId]);
+  prPushTimers[brandId] = setTimeout(()=>{ pushNow(brandId); }, 800);
+}
+function buildCloudPayload(brandId){
+  const isCur = brandId === state.brand;
+  const cat = isCur ? state.catalog : loadCatalog(brandId);
+  const active = isCur ? state.activeBausteinIds : loadActiveBausteine(brandId, cat);
+  const h = isCur ? state.heute : loadHeute(brandId);
+  const dish = d => ({ id: d.id, name: d.name, price: d.price, kleinPrice: d.kleinPrice != null ? d.kleinPrice : null, counted: !!d.counted, group: d.group || null });
+  return {
+    type: 'truck_heute', version: 1, brand: brandId,
+    catalog: { dishes: cat.dishes.map(dish), specials: cat.specials.map(s => ({ id: s.id, name: s.name, price: s.price })) },
+    activeIds: active.slice(),
+    heute: { open: !!h.open, openDate: h.openDate || '', location: h.location || '', soldOut: (h.soldOut || []).slice(), soldOutDate: h.soldOutDate || '', showPrices: !!h.showPrices },
+    updatedAtMs: loadSyncMeta(brandId).localChangedAt || Date.now()
+  };
+}
+async function pushNow(brandId){
+  if(!prCloud.team || !window.truckCloud) return;
+  prCloud.saving = true;
+  refreshCloudUi();
+  try{
+    await window.truckCloud.push(brandId, buildCloudPayload(brandId));
+    prCloud.error = ''; prCloud.localOnly = false; prCloud.lastSyncAt = Date.now();
+    if(brandId === state.brand) prCloud.docExists = true;
+  }catch(e){
+    console.error('Cloud-Speichern fehlgeschlagen:', e);
+    prCloud.error = (e && e.code === 'permission-denied') ? 'Keine Schreibrechte – ist das ein Team-Konto?' : 'Speichern in der Cloud fehlgeschlagen – wird bei der nächsten Änderung erneut versucht.';
+    prCloud.localOnly = true;
+  }
+  prCloud.saving = false;
+  refreshCloudUi();
+}
+// Stand aus der Cloud übernehmen, wenn er jünger ist als der lokale.
+// Ist der lokale jünger (z. B. offline bearbeitet), wird er hochgeladen —
+// sofern ein Team-Konto angemeldet ist.
+function applyCloudTruck(brandId, data){
+  if(!data || !data.catalog) return;
+  const meta = loadSyncMeta(brandId);
+  const cloudAt = Number(data.updatedAtMs) || 0;
+  if(cloudAt === meta.localChangedAt){ prCloud.localOnly = false; return; }
+  if(cloudAt < meta.localChangedAt){
+    if(prCloud.team) schedulePush(brandId); else prCloud.localOnly = true;
+    return;
+  }
+  const localCat = loadCatalog(brandId);
+  const mineIds = new Set([...localCat.dishes, ...localCat.specials].filter(x => x.mine).map(x => x.id));
+  const cat = {
+    dishes: (data.catalog.dishes || []).map(d => ({ ...d, mine: mineIds.has(d.id) })),
+    specials: (data.catalog.specials || []).map(s => ({ ...s, mine: mineIds.has(s.id) }))
+  };
+  const ids = allCatalogItemsFrom(cat).map(b => b.id);
+  const active = (Array.isArray(data.activeIds) ? data.activeIds : []).filter(id => ids.includes(id));
+  const h = { ...defaultHeute(), ...(data.heute || {}) };
+  try{
+    localStorage.setItem(catalogKey(brandId), JSON.stringify(cat));
+    localStorage.setItem(activeKey(brandId), JSON.stringify(active));
+  }catch(e){ console.warn('Cloud-Stand konnte nicht lokal gespeichert werden:', e); }
+  writeLocalHeute(brandId, h);
+  meta.localChangedAt = cloudAt;
+  saveSyncMeta(brandId, meta);
+  prCloud.localOnly = false;
+  prCloud.lastSyncAt = Date.now();
+  if(brandId === state.brand){
+    state.catalog = cat;
+    state.activeBausteinIds = active;
+    state.heute = h;
+    refreshCloudUi(true);
+  }
+}
+// Neu zeichnen, aber kein offenes Bearbeiten-Formular zerschießen.
+function refreshCloudUi(dataChanged){
+  try{ state; }catch(e){ return; } // vor dem Start noch nichts zu zeichnen
+  if(state.editingDishId || state.editingSpecialId || state.editingGroupKey) return;
+  if(dataChanged || state.orderMode === 'tagesauswahl') render();
+}
+window.prCloudBridge = {
+  getBrand: () => state.brand,
+  onDoc: (brandId, data) => {
+    if(brandId === state.brand){ prCloud.docExists = true; prCloud.error = ''; }
+    applyCloudTruck(brandId, data);
+    refreshCloudUi();
+  },
+  onDocMissing: (brandId) => {
+    if(brandId === state.brand){ prCloud.docExists = false; refreshCloudUi(); }
+  },
+  onError: () => { prCloud.error = 'Cloud gerade nicht erreichbar – es wird lokal weitergearbeitet.'; refreshCloudUi(); },
+  onAuth: (email, team) => {
+    prCloud.user = email; prCloud.team = team;
+    if(email){ prCloud.error = ''; prCloud.loginOpen = false; }
+    refreshCloudUi();
+  }
+};
+function fmtClock(ms){ return ms ? new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''; }
+function renderCloudBar(){
+  const brandName = escapeHtmlPR(BRANDS.find(b => b.id === state.brand).name);
+  let text, actions;
+  if(prCloud.team){
+    if(prCloud.docExists === false){
+      text = `☁ Für ${brandName} liegt noch kein Stand in der Cloud.`;
+      actions = `<button type="button" class="btn" data-cloud-upload>Katalog dieses Geräts hochladen</button>`;
+    } else if(prCloud.saving){
+      text = '☁ Wird in der Cloud gespeichert …';
+      actions = '';
+    } else if(prCloud.localOnly){
+      text = '<span class="cloud-warn">⚠ Letzte Änderung noch nicht in der Cloud.</span>';
+      actions = `<button type="button" class="btn" data-cloud-retry>Erneut speichern</button>`;
+    } else {
+      text = `☁ Synchronisiert${prCloud.lastSyncAt ? ' · zuletzt ' + fmtClock(prCloud.lastSyncAt) : ''} <span style="opacity:0.6">(${escapeHtmlPR(prCloud.user)})</span>`;
+      actions = '';
+    }
+    actions += `<button type="button" class="btn ghost" data-cloud-logout>Abmelden</button>`;
+  } else if(prCloud.user){
+    text = `<span class="cloud-warn">Angemeldet als ${escapeHtmlPR(prCloud.user)} – kein Team-Konto, Änderungen bleiben auf diesem Gerät.</span>`;
+    actions = `<button type="button" class="btn ghost" data-cloud-logout>Abmelden</button>`;
+  } else {
+    text = prCloud.localOnly
+      ? '<span class="cloud-warn">⚠ Änderungen nur auf diesem Gerät – für die Cloud mit dem Team-Konto anmelden.</span>'
+      : '☁ Cloud: nur lesen. Änderungen speichern geht nach der Team-Anmeldung.';
+    actions = prCloud.loginOpen ? '' : `<button type="button" class="btn" data-cloud-open-login>Team-Anmeldung</button>`;
+  }
+  const login = (!prCloud.user && prCloud.loginOpen) ? `
+    <div class="cloud-login">
+      <input type="email" id="cloudMail" placeholder="E-Mail" autocomplete="username" value="${escapeHtmlPR(prCloud.loginMail)}">
+      <input type="password" id="cloudPass" placeholder="Passwort" autocomplete="current-password">
+      <div class="cloud-login-buttons">
+        <button type="button" class="btn" data-cloud-login-mail>Anmelden</button>
+        <button type="button" class="btn ghost" data-cloud-login-google>Mit Google</button>
+        <button type="button" class="btn ghost" data-cloud-cancel>Abbrechen</button>
+      </div>
+    </div>` : '';
+  return `
+    <div class="cloud-bar">
+      <div class="cloud-row"><span class="cloud-text">${text}</span>${actions}</div>
+      ${prCloud.error ? `<div class="cloud-err" style="margin-top:6px;">${escapeHtmlPR(prCloud.error)}</div>` : ''}
+      ${login}
+    </div>`;
+}
+function renderHeuteBox(){
+  const open = isOpenToday(state.heute);
+  return `
+    <div class="heute-box">
+      <div class="heute-title">Heute am Truck <span style="font-weight:400;opacity:0.6;">· öffentliche Seite</span></div>
+      <div class="heute-row">
+        <button type="button" class="heute-open-btn ${open ? 'is-open' : ''}" data-toggle-open>${open ? '🟢 Heute geöffnet' : '⚪ Heute geschlossen'}</button>
+        <input type="text" id="heuteLocation" list="heuteLocationList" placeholder="Standort, z. B. Wochenmarkt Biberach" value="${escapeHtmlPR(state.heute.location)}">
+        <datalist id="heuteLocationList"><option value="Wochenmarkt Biberach"></option><option value="Wochenmarkt Laupheim"></option></datalist>
+      </div>
+      <div class="heute-row">
+        <label class="heute-check"><input type="checkbox" data-toggle-showprices ${state.heute.showPrices ? 'checked' : ''}> Preise auf der öffentlichen Seite zeigen</label>
+        <a href="heute.html${state.brand === 'redlotus' ? '' : '?marke=' + state.brand}" target="_blank" rel="noopener">Seite ansehen ↗</a>
+      </div>
+      <div class="hint" style="margin-top:8px;">🚫 an einem aktiven Gericht = heute ausverkauft. „Geöffnet“ und „ausverkauft“ gelten nur für heute und sind morgen automatisch zurückgesetzt.</div>
+    </div>`;
 }
 
 /* ============================= BESTELLSYSTEM (Küchenbildschirm) =============================
@@ -1006,6 +1254,7 @@ let state = {
   brand: INITIAL_BRAND,       // 'redlotus' oder 'limethyme'
   catalog: INITIAL_CATALOG,   // { dishes:[...], specials:[...] } der aktuellen Marke
   activeBausteinIds: loadActiveBausteine(INITIAL_BRAND, INITIAL_CATALOG), // heutige Tagesauswahl
+  heute: loadHeute(INITIAL_BRAND), // „Heute am Truck“: offen, Standort, ausverkauft, Preise zeigen
   dishAdminTab: 'auswahl',   // 'auswahl' (Tagesauswahl) oder 'katalog' (Gerichte/Preise verwalten)
   newDishName: '', newDishVariant: '', newDishPrice: '', newDishKlein: '', newDishCounted: true,
   // Katalog: gerade geöffnetes Bearbeiten-Formular (immer nur eins gleichzeitig)
@@ -1099,7 +1348,7 @@ function renderDishQuickGrid(){
 
   const colHtml = cols.map(col=>{
     const buttons = col.entries.map(b=>{
-      const cls = `dish-btn ${dishTagClass(b.name)} ${dishProteinBorderClass(b.name)}`;
+      const cls = `dish-btn ${dishTagClass(b.name)} ${dishProteinBorderClass(b.name)} ${soldOutToday(state.heute).includes(b.id) ? 'sold-out' : ''}`;
       // Button-Beschriftung: nur der Varianten-Teil (nach " – "), der
       // Gerichtsname steht schon im Spaltenkopf.
       const variantLabel = dishVariantLabel(b.name);
@@ -1135,12 +1384,14 @@ function renderAuswahlTab(){
         <div class="dish-col-title">${escapeHtmlPR(col.title)}</div>
         ${col.entries.map(b=>{
           const on = state.activeBausteinIds.includes(b.id);
+          const so = on && soldOutToday(state.heute).includes(b.id);
           const label = dishVariantLabel(b.name);
           const priceLine = (b.type === 'single' || b.kleinPrice == null) ? fmtEUR(b.price) : `${fmtEUR(b.price)} / ${fmtEUR(b.kleinPrice)} (Klein)`;
           return `
           <div class="dish-cell">
-            <button type="button" class="dish-btn ${dishTagClass(b.name)} ${dishProteinBorderClass(b.name)} ${on?'active-baustein':''}" data-toggle-baustein="${b.id}">${on?'✓ ':''}${escapeHtmlPR(label)}<br><b>${priceLine}</b></button>
+            <button type="button" class="dish-btn ${dishTagClass(b.name)} ${dishProteinBorderClass(b.name)} ${on?'active-baustein':''} ${so?'sold-out':''}" data-toggle-baustein="${b.id}">${on?'✓ ':''}${escapeHtmlPR(label)}<br><b>${priceLine}</b></button>
             <button type="button" class="mine-star ${b.mine?'active':''}" data-toggle-mine="${b.id}" title="Zu „Meine Posten" zählen">⭐</button>
+            ${on ? `<button type="button" class="soldout-toggle ${so?'active':''}" data-toggle-soldout="${b.id}" title="Heute ausverkauft">${so?'ausverkauft':'🚫'}</button>` : ''}
           </div>`;
         }).join('')}
       </div>`).join('');
@@ -1318,7 +1569,8 @@ function renderTagesauswahlTab(){
       <button type="button" data-admin-tab="auswahl" class="${state.dishAdminTab==='auswahl'?'active':''}">✓ Tagesauswahl</button>
       <button type="button" data-admin-tab="katalog" class="${state.dishAdminTab==='katalog'?'active':''}">🛠 Katalog</button>
     </div>
-    ${state.dishAdminTab==='auswahl' ? renderAuswahlTab() : renderKatalogTab()}
+    ${renderCloudBar()}
+    ${state.dishAdminTab==='auswahl' ? renderHeuteBox() + renderAuswahlTab() : renderKatalogTab()}
   `;
 }
 
@@ -1646,6 +1898,9 @@ function attachHandlers(){
     state.catalog = loadCatalog(id);
     state.editingDishId = null; state.editingSpecialId = null; state.editingGroupKey = null;
     state.activeBausteinIds = loadActiveBausteine(id, state.catalog);
+    state.heute = loadHeute(id);
+    prCloud.docExists = null; prCloud.error = '';
+    if(window.truckCloud) window.truckCloud.watch(id);
     render();
   });
 
@@ -1666,6 +1921,71 @@ function attachHandlers(){
     }
     saveActiveBausteine();
     render();
+  });
+
+  // „Heute am Truck“: offen/geschlossen, Standort, Preise zeigen, ausverkauft.
+  document.querySelectorAll('[data-toggle-open]').forEach(btn=>btn.onclick=()=>{
+    const nowOpen = !isOpenToday(state.heute);
+    state.heute.open = nowOpen;
+    state.heute.openDate = berlinToday();
+    saveHeute();
+    render();
+  });
+  const heuteLocationInput = document.getElementById('heuteLocation');
+  if(heuteLocationInput) heuteLocationInput.onchange = ()=>{
+    state.heute.location = heuteLocationInput.value.trim();
+    saveHeute();
+  };
+  document.querySelectorAll('[data-toggle-showprices]').forEach(cb=>cb.onchange=()=>{
+    state.heute.showPrices = cb.checked;
+    saveHeute();
+    render();
+  });
+  document.querySelectorAll('[data-toggle-soldout]').forEach(btn=>btn.onclick=(ev)=>{
+    ev.stopPropagation();
+    const id = btn.dataset.toggleSoldout;
+    const today = berlinToday();
+    if(state.heute.soldOutDate !== today){ state.heute.soldOut = []; state.heute.soldOutDate = today; }
+    const i = state.heute.soldOut.indexOf(id);
+    if(i >= 0) state.heute.soldOut.splice(i, 1); else state.heute.soldOut.push(id);
+    saveHeute();
+    render();
+  });
+
+  // Cloud: Team-Anmeldung, Abmelden, ersten Stand hochladen.
+  const cloudErr = (e)=>{
+    const code = e && e.code ? e.code : '';
+    if(code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') return 'E-Mail oder Passwort falsch.';
+    if(code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return 'Google-Fenster wurde blockiert oder geschlossen – sonst mit E-Mail und Passwort anmelden.';
+    if(code === 'auth/network-request-failed') return 'Keine Internetverbindung.';
+    return 'Anmeldung fehlgeschlagen.';
+  };
+  document.querySelectorAll('[data-cloud-open-login]').forEach(btn=>btn.onclick=()=>{ prCloud.loginOpen = true; prCloud.error = ''; render(); const m = document.getElementById('cloudMail'); if(m) m.focus(); });
+  const cloudMailInput = document.getElementById('cloudMail');
+  if(cloudMailInput) cloudMailInput.oninput = ()=>{ prCloud.loginMail = cloudMailInput.value; };
+  document.querySelectorAll('[data-cloud-cancel]').forEach(btn=>btn.onclick=()=>{ prCloud.loginOpen = false; render(); });
+  document.querySelectorAll('[data-cloud-login-mail]').forEach(btn=>btn.onclick=async()=>{
+    if(!window.truckCloud) return;
+    const mail = (document.getElementById('cloudMail') || {}).value || '';
+    const pass = (document.getElementById('cloudPass') || {}).value || '';
+    if(!mail.trim() || !pass){ prCloud.error = 'Bitte E-Mail und Passwort eingeben.'; render(); return; }
+    try{ await window.truckCloud.loginMail(mail.trim(), pass); prCloud.error = ''; }
+    catch(e){ prCloud.error = cloudErr(e); render(); }
+  });
+  document.querySelectorAll('[data-cloud-login-google]').forEach(btn=>btn.onclick=async()=>{
+    if(!window.truckCloud) return;
+    try{ await window.truckCloud.loginGoogle(); prCloud.error = ''; }
+    catch(e){ prCloud.error = cloudErr(e); render(); }
+  });
+  document.querySelectorAll('[data-cloud-logout]').forEach(btn=>btn.onclick=async()=>{
+    if(!window.truckCloud) return;
+    try{ await window.truckCloud.logout(); }catch(e){ console.warn(e); }
+  });
+  document.querySelectorAll('[data-cloud-retry]').forEach(btn=>btn.onclick=()=>{ pushNow(state.brand); });
+  document.querySelectorAll('[data-cloud-upload]').forEach(btn=>btn.onclick=()=>{
+    if(!confirm('Katalog, Tagesauswahl und Heute-Status dieses Geräts in die Cloud hochladen? Andere Geräte übernehmen dann diesen Stand.')) return;
+    markLocalChange(state.brand);
+    pushNow(state.brand);
   });
 
   // "Meine Posten"-Markierung (⭐) pro Gericht/Special — unabhängig von der
@@ -1979,8 +2299,11 @@ if('serviceWorker' in navigator){
    status/readyAt/items begrenzt (kein Login nötig). */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js';
 import {
-  getFirestore, initializeFirestore, collection, query, where, onSnapshot, doc, updateDoc, setDoc
+  getFirestore, initializeFirestore, collection, query, where, onSnapshot, doc, updateDoc, setDoc, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut
+} from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
@@ -1992,6 +2315,49 @@ const firebaseConfig = {
 };
 const fbApp = initializeApp(firebaseConfig, 'preisrechner-orders');
 const db = initializeFirestore(fbApp, { experimentalAutoDetectLongPolling: true }, "default");
+
+/* ---------- Cloud-Sync für Katalog, Tagesauswahl und „Heute am Truck“ ----------
+   Gegenstück zu window.prCloudBridge im Hauptskript. Dokument je Marke:
+   website/truck_<marke> — öffentlich lesbar, schreiben nur Team-Konten
+   (gleiche Liste wie isTeamMember() in firestore.rules; die Regel ist
+   maßgeblich, diese Liste steuert nur die Anzeige). */
+const TEAM_EMAILS = ['info@redlotus-asianfood.com', 'beepowpaw@gmail.com', 'felix.vonheyking@gmail.com', 'redlotus.asianfood@gmail.com'];
+const auth = getAuth(fbApp);
+let truckUnsub = null, truckBrand = null;
+const lastTruckData = {};
+function watchTruck(brandId){
+  if(truckBrand === brandId && truckUnsub) return;
+  if(truckUnsub) truckUnsub();
+  truckBrand = brandId;
+  truckUnsub = onSnapshot(doc(db, 'website', 'truck_' + brandId), snap => {
+    if(!snap.exists()){ lastTruckData[brandId] = null; window.prCloudBridge.onDocMissing(brandId); return; }
+    const data = snap.data();
+    lastTruckData[brandId] = data;
+    window.prCloudBridge.onDoc(brandId, data);
+  }, err => {
+    console.error('Cloud-Stand konnte nicht gelesen werden:', err);
+    window.prCloudBridge.onError(err);
+  });
+}
+window.truckCloud = {
+  watch: watchTruck,
+  push: (brandId, payload) => setDoc(doc(db, 'website', 'truck_' + brandId), {
+    ...payload,
+    updatedBy: auth.currentUser && auth.currentUser.email ? auth.currentUser.email : '',
+    updatedAt: serverTimestamp()
+  }),
+  loginMail: (mail, pass) => signInWithEmailAndPassword(auth, mail, pass),
+  loginGoogle: () => signInWithPopup(auth, new GoogleAuthProvider()),
+  logout: () => signOut(auth)
+};
+onAuthStateChanged(auth, user => {
+  const email = user && user.email ? user.email.toLowerCase() : '';
+  window.prCloudBridge.onAuth(email, TEAM_EMAILS.includes(email));
+  // Nach dem Anmelden den letzten Cloud-Stand nochmal abgleichen: ist der
+  // lokale jünger (offline bearbeitet), wird er jetzt hochgeladen.
+  if(truckBrand && lastTruckData[truckBrand]) window.prCloudBridge.onDoc(truckBrand, lastTruckData[truckBrand]);
+});
+watchTruck(window.prCloudBridge.getBrand());
 
 function escapeHtmlM(str){
   return String(str==null?'':str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

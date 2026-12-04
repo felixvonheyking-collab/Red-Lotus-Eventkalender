@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Red Lotus · Heute am Truck</title>
+<meta name="description" content="Heute am Red-Lotus-Truck: geöffnet oder nicht, Standort und die Gerichte des Tages – live aktualisiert.">
+<meta name="theme-color" content="#1c1b1a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  Öffentliche Seite „Heute am Truck“ (Stufe 0 der Bestell-App).
+  Liest live das Dokument website/truck_<marke> aus Firestore, das der
+  Preisrechner (Reiter ⚙ Tagesauswahl) schreibt: offen/geschlossen,
+  Standort, aktive Gerichte, ausverkauft, Preise zeigen ja/nein.
+  Lesen ist öffentlich (firestore.rules, match /website/{docId}).
+  ?marke=limethyme zeigt Lime & Thyme, ohne Parameter Red Lotus.
+-->
+<style>
+:root{
+  --ink:#1c1b1a; --ink-2:#2a2726; --ink-3:#3a3634;
+  --red-bright:#b02942;
+  --gold:#c9a35e; --gold-soft:#e4cf9c; --cream:#f6efe2;
+  --ok:#5c8362; --line:rgba(201,163,94,0.18);
+}
+*{box-sizing:border-box;}
+html,body{margin:0;}
+body{
+  background:
+    radial-gradient(1000px 500px at 10% -10%, rgba(143,29,51,0.25), transparent 60%),
+    var(--ink);
+  color:var(--cream);font-family:'Work Sans',sans-serif;-webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:28px 18px 40px;
+}
+.brand-mark{width:76px;height:76px;border-radius:50%;display:block;object-fit:cover;margin-bottom:10px;box-shadow:0 4px 14px rgba(0,0,0,0.4);}
+h1{font-family:'Marcellus',serif;letter-spacing:0.04em;font-size:24px;font-weight:400;margin:0 0 2px;text-align:center;}
+.sub{font-size:12px;color:var(--gold-soft);opacity:0.85;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:22px;text-align:center;}
+.wrap{width:100%;max-width:440px;}
+.card{
+  background:var(--ink-2);border:1px solid var(--line);border-radius:18px;
+  padding:20px;box-shadow:0 12px 32px rgba(0,0,0,0.35);margin-bottom:16px;
+}
+.status{text-align:center;}
+.status .icon{font-size:34px;margin-bottom:6px;}
+.status .label{font-family:'Marcellus',serif;font-size:22px;}
+.status .where{font-size:15px;margin-top:6px;opacity:0.9;}
+.status.open{background:rgba(92,131,98,0.18);border-color:var(--ok);}
+.status.open .label{color:#bfe0c4;}
+.status.closed{background:var(--ink-2);}
+.section-title{font-size:11.5px;text-transform:uppercase;letter-spacing:0.06em;color:var(--gold-soft);opacity:0.8;margin:0 0 10px;}
+.section + .section{margin-top:18px;}
+.dish{padding:10px 0;border-top:1px solid var(--line);}
+.section-title + .dish{border-top:none;padding-top:0;}
+.dish-name{font-weight:600;font-size:16px;display:flex;justify-content:space-between;gap:12px;}
+.variants{margin-top:4px;display:flex;flex-direction:column;gap:2px;}
+.variant{display:flex;justify-content:space-between;gap:12px;font-size:14px;opacity:0.85;}
+.price{white-space:nowrap;color:var(--gold-soft);font-variant-numeric:tabular-nums;}
+.sold .v-name,.sold .d-name{opacity:0.45;text-decoration:line-through;}
+.sold-tag{
+  display:inline-block;font-size:11px;font-weight:600;letter-spacing:0.02em;
+  padding:2px 8px;border-radius:10px;background:rgba(176,41,66,0.25);color:#f2c9d1;
+  margin-left:6px;text-decoration:none;vertical-align:1px;
+}
+.note{font-size:12px;opacity:0.6;text-align:center;margin-top:6px;line-height:1.5;}
+.err{background:rgba(176,41,66,0.2);border:1px solid var(--red-bright);color:#f2c9d1;padding:12px;border-radius:10px;font-size:14px;text-align:center;}
+.loading{text-align:center;opacity:0.7;font-size:14px;}
+</style>
+</head>
+<body>
+<img class="brand-mark" id="logo" src="logo-maneki.png" alt="">
+<h1 id="brandName">Red Lotus</h1>
+<div class="sub">Heute am Truck</div>
+
+<main class="wrap" id="app" aria-live="polite">
+  <div class="card loading">Lade den aktuellen Stand …</div>
+</main>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js';
+import { initializeFirestore, doc, onSnapshot } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
+  authDomain: "red-lotus-eventkalender.firebaseapp.com",
+  projectId: "red-lotus-eventkalender",
+  storageBucket: "red-lotus-eventkalender.firebasestorage.app",
+  messagingSenderId: "864967561482",
+  appId: "1:864967561482:web:98ee51f304748e511f2af3"
+};
+const BRANDS = {
+  redlotus: { name: 'Red Lotus', logo: 'logo-maneki.png' },
+  limethyme: { name: 'Lime & Thyme', logo: 'lime-thyme-192.png' }
+};
+const param = new URLSearchParams(location.search).get('marke');
+const brandId = BRANDS[param] ? param : 'redlotus';
+const brand = BRANDS[brandId];
+document.getElementById('brandName').textContent = brand.name;
+document.getElementById('logo').src = brand.logo;
+document.getElementById('logo').alt = brand.name;
+document.title = brand.name + ' · Heute am Truck';
+
+const app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = n => Number(n).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+// Gericht und Variante stehen im Preisrechner als „Gericht – Variante“.
+const SEP = ' – ';
+const split = name => {
+  const s = String(name || ''), i = s.indexOf(SEP);
+  return i < 0 ? { title: s.trim(), variant: '' } : { title: s.slice(0, i).trim(), variant: s.slice(i + SEP.length).trim() };
+};
+
+function groupDishes(list){
+  const out = [], byKey = {};
+  list.forEach(item => {
+    const p = split(item.name), key = p.title.toLowerCase();
+    if(!byKey[key]){ byKey[key] = { title: p.title, entries: [] }; out.push(byKey[key]); }
+    byKey[key].entries.push({ ...item, variant: p.variant });
+  });
+  return out;
+}
+function priceText(e, showPrices){
+  if(!showPrices) return '';
+  const p = e.kleinPrice != null ? `${eur(e.price)} · klein ${eur(e.kleinPrice)}` : eur(e.price);
+  return `<span class="price">${p}</span>`;
+}
+function renderSection(title, list, soldOut, showPrices){
+  if(!list.length) return '';
+  const groups = groupDishes(list);
+  return `<div class="section"><div class="section-title">${esc(title)}</div>${groups.map(g => {
+    const allSold = g.entries.every(e => soldOut.has(e.id));
+    const single = g.entries.length === 1 && !g.entries[0].variant;
+    if(single){
+      const e = g.entries[0], so = soldOut.has(e.id);
+      return `<div class="dish"><div class="dish-name ${so ? 'sold' : ''}"><span><span class="d-name">${esc(g.title)}</span>${so ? '<span class="sold-tag">ausverkauft</span>' : ''}</span>${so ? '' : priceText(e, showPrices)}</div></div>`;
+    }
+    return `<div class="dish"><div class="dish-name ${allSold ? 'sold' : ''}"><span><span class="d-name">${esc(g.title)}</span>${allSold ? '<span class="sold-tag">ausverkauft</span>' : ''}</span></div><div class="variants">${g.entries.map(e => {
+      const so = soldOut.has(e.id);
+      return `<div class="variant ${so ? 'sold' : ''}"><span><span class="v-name">${esc(e.variant || g.title)}</span>${so && !allSold ? '<span class="sold-tag">ausverkauft</span>' : ''}</span>${so ? '' : priceText(e, showPrices)}</div>`;
+    }).join('')}</div></div>`;
+  }).join('')}</div>`;
+}
+
+function render(data){
+  const h = (data && data.heute) || {};
+  const open = !!h.open && h.openDate === today();
+  const updated = data && data.updatedAt && data.updatedAt.toDate ? data.updatedAt.toDate() : (data && data.updatedAtMs ? new Date(data.updatedAtMs) : null);
+  const stand = updated ? `Stand: ${updated.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}, ${updated.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : '';
+
+  if(!open){
+    app.innerHTML = `
+      <div class="card status closed">
+        <div class="icon">🌙</div>
+        <div class="label">Heute geschlossen</div>
+        <div class="where">Heute sind wir nicht mit dem Truck unterwegs.</div>
+      </div>
+      <div class="note">Die Seite aktualisiert sich von selbst, sobald wir öffnen.</div>`;
+    return;
+  }
+
+  const soldOut = new Set(h.soldOutDate === today() && Array.isArray(h.soldOut) ? h.soldOut : []);
+  const cat = data.catalog || { dishes: [], specials: [] };
+  const activeIds = Array.isArray(data.activeIds) ? data.activeIds : [];
+  // Reihenfolge wie in der Tagesauswahl (Katalog-Reihenfolge).
+  const isActive = x => activeIds.includes(x.id);
+  const mains = (cat.dishes || []).filter(d => d.counted && isActive(d));
+  const extras = (cat.dishes || []).filter(d => !d.counted && isActive(d));
+  const specials = (cat.specials || []).filter(isActive).map(s => ({ ...s, kleinPrice: null }));
+  const show = !!h.showPrices;
+  const menu = renderSection('Gerichte', mains, soldOut, show) + renderSection('Dazu', extras, soldOut, show) + renderSection('Getränke & Desserts', specials, soldOut, show);
+
+  app.innerHTML = `
+    <div class="card status open">
+      <div class="icon">🟢</div>
+      <div class="label">Heute geöffnet</div>
+      ${h.location ? `<div class="where">📍 ${esc(h.location)}</div>` : ''}
+    </div>
+    <div class="card">${menu || '<div class="loading">Die Gerichte für heute stehen gleich fest.</div>'}</div>
+    <div class="note">${esc(stand)}${stand ? ' · ' : ''}aktualisiert sich automatisch</div>`;
+}
+
+const app0 = initializeApp(firebaseConfig);
+const db = initializeFirestore(app0, { experimentalAutoDetectLongPolling: true }, 'default');
+let lastData = null, loaded = false;
+onSnapshot(doc(db, 'website', 'truck_' + brandId), snap => {
+  loaded = true;
+  lastData = snap.exists() ? snap.data() : null;
+  render(lastData);
+}, err => {
+  console.error('Stand konnte nicht geladen werden:', err);
+  app.innerHTML = '<div class="err">Der aktuelle Stand konnte gerade nicht geladen werden. Bitte gleich nochmal versuchen.</div>';
+});
+// „Geöffnet“ und „ausverkauft“ gelten nur für den Tag: um Mitternacht soll
+// eine offen gelassene Seite von selbst auf „geschlossen“ springen.
+setInterval(() => { if(loaded) render(lastData); }, 60000);
+</script>
+</body>
+</html>
