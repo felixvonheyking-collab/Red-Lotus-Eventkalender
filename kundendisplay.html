@@ -102,6 +102,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/fireba
 import {
   getFirestore, initializeFirestore, collection, query, where, onSnapshot
 } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
+import { teamGate } from './team-login.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
@@ -113,6 +114,9 @@ const firebaseConfig = {
 };
 const fbApp = initializeApp(firebaseConfig);
 const db = initializeFirestore(fbApp, { experimentalAutoDetectLongPolling: true }, "default");
+// Gerät freischalten: Bestellungen sind nur für Team-Konten lesbar. Der
+// Bildschirm wird einmal angemeldet und bleibt es.
+teamGate(fbApp, { title: 'Kundendisplay freischalten', onReady: startListener });
 
 const SICHTBAR_MINUTEN = 30; // wie lange eine fertige Bestellung hier stehen bleibt
 
@@ -137,15 +141,17 @@ function render(orders){
     </div>`).join('');
 }
 
-const q = query(collection(db, 'orders'), where('status', '==', 'fertig'));
 let lastOrders = [];
-onSnapshot(q, (snap) => {
-  lastOrders = [];
-  snap.forEach(d => lastOrders.push(d.data()));
-  render(lastOrders);
-}, (err) => {
-  console.error('Kundenanzeige: Verbindung zu Firestore fehlgeschlagen:', err);
-});
+function startListener(){
+  const q = query(collection(db, 'orders'), where('status', '==', 'fertig'));
+  onSnapshot(q, (snap) => {
+    lastOrders = [];
+    snap.forEach(d => lastOrders.push(d.data()));
+    render(lastOrders);
+  }, (err) => {
+    console.error('Kundenanzeige: Verbindung zu Firestore fehlgeschlagen:', err);
+  });
+}
 
 // Regelmäßig mit denselben Daten neu zeichnen, damit Nummern nach Ablauf
 // der Anzeigezeit automatisch verschwinden, auch ohne neue Firestore-Änderung.
