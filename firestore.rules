@@ -51,7 +51,8 @@ service cloud.firestore {
     }
     // Öffentlicher Speiseplan/News/Streetfood-Karte auf den Websites:
     // nur Lesen, kein Login. Geschrieben wird ausschließlich aus der App
-    // von Team-Mitgliedern (deckt auch website/streetfood_karte ab).
+    // von Team-Mitgliedern (deckt auch website/streetfood_karte und
+    // website/truck_<marke> ab — Katalog/Tagesauswahl/„Heute am Truck“ aus dem Preisrechner).
     match /website/{docId} {
       allow read: if true;
       allow write: if isTeamMember();
