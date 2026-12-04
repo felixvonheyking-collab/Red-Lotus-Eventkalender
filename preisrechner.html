@@ -2183,7 +2183,9 @@ function attachHandlers(){
     try{
       const res = await fetch(CREATE_ORDER_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // Login-Token des freigeschalteten Geräts: createOrder nimmt nur
+        // noch Bestellungen von Team-Konten an (siehe team-login.js).
+        headers: { 'Content-Type': 'application/json', ...(window.prAuthHeader ? await window.prAuthHeader() : {}) },
         body: JSON.stringify({
           items: state.items.map(it => ({ label: it.label || 'Position', price: it.price, box: it.box || null, dishId: it.dishId || null, mine: !!it.mine, king: !!it.king, done: false })),
           total: total(),
@@ -2302,8 +2304,9 @@ import {
   getFirestore, initializeFirestore, collection, query, where, onSnapshot, doc, updateDoc, setDoc, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
 import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut
+  onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut
 } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js';
+import { teamGate, authHeader } from './team-login.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
@@ -2322,7 +2325,13 @@ const db = initializeFirestore(fbApp, { experimentalAutoDetectLongPolling: true 
    (gleiche Liste wie isTeamMember() in firestore.rules; die Regel ist
    maßgeblich, diese Liste steuert nur die Anzeige). */
 const TEAM_EMAILS = ['info@redlotus-asianfood.com', 'beepowpaw@gmail.com', 'felix.vonheyking@gmail.com', 'redlotus.asianfood@gmail.com'];
-const auth = getAuth(fbApp);
+const reisBanner = document.getElementById('reisBanner');
+const reisClearBtn = document.getElementById('reisClearBtn');
+const boxenBanner = document.getElementById('boxenBanner');
+const boxenClearBtn = document.getElementById('boxenClearBtn');
+// Gerät freischalten: ohne Team-Anmeldung keine Bestellungen, keine Alarme.
+const auth = teamGate(fbApp, { title: 'Preisrechner freischalten', onReady: startTeamListeners });
+window.prAuthHeader = () => authHeader(auth);
 let truckUnsub = null, truckBrand = null;
 const lastTruckData = {};
 function watchTruck(brandId){
@@ -2518,6 +2527,9 @@ function renderVorbestellungen(orders){
   });
 }
 
+// Bestellungen und Alarme sind nur für Team-Konten lesbar: die Verbindungen
+// starten erst, wenn das Gerät freigeschaltet ist (teamGate → onReady).
+function startTeamListeners(){
 const ordersQuery = query(collection(db, 'orders'), where('status', '==', 'offen'));
 onSnapshot(ordersQuery, (snap) => {
   const orders = [];
@@ -2536,12 +2548,15 @@ onSnapshot(vorbestellQuery, (snap) => {
 // REIS!-Alarm: wird von der KÜCHE ausgelöst — hier nur noch der Empfang
 // (Banner oben) plus Quittieren per "Nachgefüllt". Der eigene Auslöse-
 // Button ist bewusst weg, das Signal kommt vom Küchenbildschirm.
-const reisBanner = document.getElementById('reisBanner');
-const reisClearBtn = document.getElementById('reisClearBtn');
 onSnapshot(doc(db, 'alerts', 'reis'), (snap) => {
   const active = snap.exists() && snap.data().active;
   if(reisBanner) reisBanner.classList.toggle('show', !!active);
 }, (err) => console.error('REIS-Alarm: Verbindung fehlgeschlagen:', err));
+onSnapshot(doc(db, 'alerts', 'boxen'), (snap) => {
+  const active = snap.exists() && snap.data().active;
+  if(boxenBanner) boxenBanner.classList.toggle('show', !!active);
+}, (err) => console.error('BOXEN-Alarm: Verbindung fehlgeschlagen:', err));
+}
 
 if(reisClearBtn) reisClearBtn.onclick = async ()=>{
   try{ await setDoc(doc(db, 'alerts', 'reis'), { active: false }, { merge: true }); }
@@ -2549,12 +2564,6 @@ if(reisClearBtn) reisClearBtn.onclick = async ()=>{
 };
 
 // BOXEN/DECKEL-LEER-Alarm: ebenfalls von der Küche ausgelöst, hier Banner + Quittieren.
-const boxenBanner = document.getElementById('boxenBanner');
-const boxenClearBtn = document.getElementById('boxenClearBtn');
-onSnapshot(doc(db, 'alerts', 'boxen'), (snap) => {
-  const active = snap.exists() && snap.data().active;
-  if(boxenBanner) boxenBanner.classList.toggle('show', !!active);
-}, (err) => console.error('BOXEN-Alarm: Verbindung fehlgeschlagen:', err));
 
 if(boxenClearBtn) boxenClearBtn.onclick = async ()=>{
   try{ await setDoc(doc(db, 'alerts', 'boxen'), { active: false }, { merge: true }); }

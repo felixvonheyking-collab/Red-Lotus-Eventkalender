@@ -239,6 +239,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/fireba
 import {
   getFirestore, initializeFirestore, collection, query, where, onSnapshot, doc, updateDoc, setDoc
 } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
+import { teamGate, authHeader } from './team-login.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
@@ -250,9 +251,14 @@ const firebaseConfig = {
 };
 const fbApp = initializeApp(firebaseConfig);
 const db = initializeFirestore(fbApp, { experimentalAutoDetectLongPolling: true }, "default");
+// Gerät freischalten: Bestellungen und Alarme sind nur für Team-Konten
+// lesbar. Die Verbindungen starten erst nach der Anmeldung (onReady).
+const auth = teamGate(fbApp, { title: 'Küchendisplay freischalten', onReady: startTeamListeners });
 
 // TODO nach dem Deploy der Function "resetOrders" die URL prüfen (Firebase
 // gibt sie beim Deploy aus) — gleiches Muster wie bei createOrder.
+// Der Schlüssel im Link wird nach der Umstellung von resetOrders auf das
+// Login-Token nicht mehr geprüft (bleibt nur für den Übergang drin).
 const RESET_ORDERS_URL = "https://us-central1-red-lotus-eventkalender.cloudfunctions.net/resetOrders?key=rl_wix_h7k2m9p4";
 
 let knownIds = new Set();
@@ -482,6 +488,7 @@ function render(orders){
   });
 }
 
+function startTeamListeners(){
 const q = query(collection(db, 'orders'), where('status', '==', 'offen'));
 onSnapshot(q, (snap) => {
   document.getElementById('statusDot').classList.remove('off');
@@ -510,6 +517,8 @@ onSnapshot(q, (snap) => {
   console.error('Küchenbildschirm: Verbindung zu Firestore fehlgeschlagen:', err);
   document.getElementById('statusDot').classList.add('off');
 });
+startAlertListeners();
+}
 
 const pendingToggleBtn = document.getElementById('pendingToggleBtn');
 if(pendingToggleBtn) pendingToggleBtn.onclick = ()=>{
@@ -525,7 +534,7 @@ if(resetSessionBtn) resetSessionBtn.onclick = async ()=>{
   resetSessionBtn.disabled = true;
   resetSessionBtn.textContent = '…';
   try{
-    const res = await fetch(RESET_ORDERS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const res = await fetch(RESET_ORDERS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeader(auth)) }, body: '{}' });
     const data = await res.json();
     if(!data || !data.ok){
       alert('Zurücksetzen fehlgeschlagen: ' + (data && data.error || 'unbekannter Fehler'));
@@ -537,16 +546,24 @@ if(resetSessionBtn) resetSessionBtn.onclick = async ()=>{
   resetSessionBtn.textContent = '🔄 Neue Session';
 };
 
-// REIS!-Alarm: gemeinsames Signal mit dem Preisrechner-Tablet. Jede Station
-// kann den Alarm auslösen oder quittieren, kein Login nötig.
+// REIS!-Alarm: gemeinsames Signal mit dem Preisrechner-Tablet. Jede
+// freigeschaltete Station kann den Alarm auslösen oder quittieren.
 const reisBtn = document.getElementById('reisBtn');
 const reisBanner = document.getElementById('reisBanner');
 const reisClearBtn = document.getElementById('reisClearBtn');
+// Alarm-Verbindungen starten nach der Anmeldung (aus startTeamListeners).
+function startAlertListeners(){
 onSnapshot(doc(db, 'alerts', 'reis'), (snap) => {
   const active = snap.exists() && snap.data().active;
   reisBanner.classList.toggle('show', !!active);
   reisBtn.classList.toggle('active', !!active);
 }, (err) => console.error('REIS-Alarm: Verbindung fehlgeschlagen:', err));
+onSnapshot(doc(db, 'alerts', 'boxen'), (snap) => {
+  const active = snap.exists() && snap.data().active;
+  boxenBanner.classList.toggle('show', !!active);
+  boxenBtn.classList.toggle('active', !!active);
+}, (err) => console.error('BOXEN-Alarm: Verbindung fehlgeschlagen:', err));
+}
 
 if(reisBtn) reisBtn.onclick = async ()=>{
   try{ await setDoc(doc(db, 'alerts', 'reis'), { active: true, activatedAt: new Date().toISOString() }); }
@@ -562,11 +579,6 @@ if(reisClearBtn) reisClearBtn.onclick = async (ev)=>{
 const boxenBtn = document.getElementById('boxenBtn');
 const boxenBanner = document.getElementById('boxenBanner');
 const boxenClearBtn = document.getElementById('boxenClearBtn');
-onSnapshot(doc(db, 'alerts', 'boxen'), (snap) => {
-  const active = snap.exists() && snap.data().active;
-  boxenBanner.classList.toggle('show', !!active);
-  boxenBtn.classList.toggle('active', !!active);
-}, (err) => console.error('BOXEN-Alarm: Verbindung fehlgeschlagen:', err));
 
 if(boxenBtn) boxenBtn.onclick = async ()=>{
   try{ await setDoc(doc(db, 'alerts', 'boxen'), { active: true, activatedAt: new Date().toISOString() }); }
