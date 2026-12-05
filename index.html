@@ -1104,12 +1104,12 @@ const NEBENKOSTEN = {'Foodtruckcatering':{type:'flat',value:700},'Buffet':{type:
 const NEBENKOSTEN_CHOICES = [null,750,650,550,0]; // null = automatisch nach Art
 
 /* Terminkategorien — jede mit eigener Farbe und eigenem Formular */
-const CATEGORY_ORDER = ['event','wochenmarkt','thymeandlime','festivalTL','sonstiges','abwesenheit'];
+const CATEGORY_ORDER = ['event','wochenmarkt','thymeandlime','festivalTL','sonstiges','privat','abwesenheit'];
 // "muell" bewusst NICHT in CATEGORY_ORDER — diese Termine entstehen nur über
 // den ICS-Import in den Einstellungen, nicht über die normale "Neuer
 // Termin"-Auswahl.
-const CATEGORY_LABELS = {event:'Event', wochenmarkt:'Wochenmarkt', thymeandlime:'Streetfood', festivalTL:'Festivals & Wochenmärkte (Streetfood)', sonstiges:'Sonstiges', abwesenheit:'Urlaub/Abwesenheit', muell:'Müllabfuhr'};
-const CATEGORY_COLORS = {event:'#8f1d33', wochenmarkt:'#2e5e8f', thymeandlime:'#3d6b4a', festivalTL:'#6b8f3d', sonstiges:'#b5872e', abwesenheit:'#635a8f', muell:'#5a5651'};
+const CATEGORY_LABELS = {event:'Event', wochenmarkt:'Wochenmarkt', thymeandlime:'Streetfood', festivalTL:'Festivals & Wochenmärkte (Streetfood)', sonstiges:'Sonstiges', privat:'Privat', abwesenheit:'Urlaub/Abwesenheit', muell:'Müllabfuhr'};
+const CATEGORY_COLORS = {event:'#8f1d33', wochenmarkt:'#2e5e8f', thymeandlime:'#3d6b4a', festivalTL:'#6b8f3d', sonstiges:'#b5872e', privat:'#7a6f66', abwesenheit:'#635a8f', muell:'#5a5651'};
 // Arten von Abwesenheit — bestimmen die Vorbelegung des Website-Tags
 // (Urlaub -> "Urlaub", alles andere -> "Ausfall").
 const ABSENCE_ARTS = ['Urlaub','Krankheit','Markt fällt aus','Sonstiges'];
@@ -1631,6 +1631,7 @@ function startFirestoreSync(){
   unsubEvents = onSnapshot(collection(db,'events'), snap=>{
     state.events = snap.docs.map(d=>d.data());
     state.loaded = true;
+    verfuegbarkeitSyncen();
     handleDeepLinkOnce();
     render();
   }, err=>{ console.error('Firestore-Fehler (events):', err); state.loaded = true; handleFirestoreError(err); render(); });
@@ -1887,6 +1888,46 @@ async function syncNewsDocForEvent(event){
     await deleteDoc(doc(db,'website',docId)).catch(e=>console.warn('Nebenaufgabe fehlgeschlagen (index):', e));
   }
 }
+// ---- Verfügbarkeit für den Catering-Preisrechner der Website (Felix 05.12.2026)
+// Dokument website/verfuegbarkeit, öffentlich lesbar, NUR Datumsangaben ab heute:
+//  belegt  = Tage, an denen wir kein Catering annehmen können (angenommene Events
+//            und Streetfood-Caterings, Festivals, Urlaub/Abwesenheit, Privat)
+//  gebucht = nur angenommene Caterings (Event, Streetfood) – Grundlage für den
+//            Nachfrage-Zuschlag. Private Termine und Urlaub zählen hier nicht.
+// Anfragen (rot) und Wochenmärkte zählen nicht.
+const VERF_BELEGT = ['event','thymeandlime','festivalTL','abwesenheit','privat'];
+const VERF_GEBUCHT = ['event','thymeandlime'];
+let verfLetzterStand = null, verfTimer = null;
+function verfuegbarkeitBerechnen(){
+  const heute = todayISO(), belegt = new Set(), gebucht = new Set();
+  const tageVon = (e) => {
+    const out = []; if(!e.date) return out;
+    const bis = (e.dateBis && e.dateBis >= e.date) ? e.dateBis : e.date;
+    const d = new Date(e.date+'T12:00:00'), ende = new Date(bis+'T12:00:00');
+    for(let i=0; d<=ende && i<400; i++){ out.push(isoDate(d.getFullYear(), d.getMonth(), d.getDate())); d.setDate(d.getDate()+1); }
+    return out;
+  };
+  state.events.forEach(e=>{
+    const cat = e.category || 'event';
+    if(!VERF_BELEGT.includes(cat)) return;
+    if(VERF_GEBUCHT.includes(cat) && (e.requestStatus||'angenommen')==='anfrage') return;
+    tageVon(e).filter(t=>t>=heute).forEach(t=>{ belegt.add(t); if(VERF_GEBUCHT.includes(cat)) gebucht.add(t); });
+  });
+  return { type:'verfuegbarkeit', belegt:[...belegt].sort(), gebucht:[...gebucht].sort() };
+}
+function verfuegbarkeitSyncen(){
+  clearTimeout(verfTimer);
+  verfTimer = setTimeout(async ()=>{
+    if(!state.loaded) return;
+    const daten = verfuegbarkeitBerechnen(), schluessel = JSON.stringify(daten);
+    if(schluessel === verfLetzterStand) return;
+    try{
+      await setDoc(doc(db,'website','verfuegbarkeit'), Object.assign({}, daten, { aktualisiert: new Date().toISOString() }));
+      verfLetzterStand = schluessel;
+    }catch(e){ console.warn('Nebenaufgabe fehlgeschlagen (Verfügbarkeit):', e); }
+  }, 1500);
+}
+
 async function syncWebsiteForEvent(event){
   try{
     if(event.category==='wochenmarkt'){
@@ -2473,6 +2514,10 @@ function renderEventRow(e){
   let meta = '';
   if(cat==='sonstiges'){
     meta = `${escapeHtml(e.anlass||'—')} · ${escapeHtml(String(e.people||'—'))}${e.sonstOrt?' · '+escapeHtml(e.sonstOrt):''}${e.sonstWie?' · '+escapeHtml(e.sonstWie):''}`;
+  } else if(cat==='privat'){
+    const von = e.date ? new Date(e.date+'T00:00:00').toLocaleDateString('de-DE') : '—';
+    const bis = e.dateBis ? new Date(e.dateBis+'T00:00:00').toLocaleDateString('de-DE') : von;
+    meta = `Privat · ${von}${bis!==von ? ' – '+bis : ''} · Tag im Preisrechner blockiert`;
   } else if(cat==='abwesenheit'){
     const von = e.date ? new Date(e.date+'T00:00:00').toLocaleDateString('de-DE') : '—';
     const bis = e.dateBis ? new Date(e.dateBis+'T00:00:00').toLocaleDateString('de-DE') : von;
@@ -2544,6 +2589,7 @@ function renderEventModal(){
 
         ${cat==='sonstiges' ? renderSonstigesFields(e) : ''}
         ${cat==='abwesenheit' ? renderAbwesenheitFields(e) : ''}
+        ${cat==='privat' ? renderPrivatFields(e) : ''}
         ${(cat==='wochenmarkt'||cat==='festivalTL') ? renderWochenmarktFields(e) : ''}
         ${(cat==='event'||cat==='thymeandlime') ? renderEventLikeFields(e) : ''}
         ${renderTeamSection(e)}
@@ -2646,6 +2692,21 @@ function renderSonstigesFields(e){
    von "Von" bis "Bis" und kann als News (mit Zeitraum) auf der Website
    erscheinen. Für den Vermerk "statt Speiseplan" am einzelnen Markt-Standort
    gibt es zusätzlich den Marktstand-Status in den Einstellungen. */
+// Private Termine (Felix 05.12.2026): blockieren den Tag im Catering-Preisrechner
+// der Website, zählen aber NICHT als gebuchtes Catering (Nachfrage-Zuschlag).
+// Es geht nur das Datum an die Website, kein Titel und keine Notiz.
+function renderPrivatFields(e){
+  return `
+    <div class="field"><label>Bezeichnung</label><input type="text" id="f-anlass" value="${escapeHtml(e.anlass)}" placeholder="z. B. Familienfeier"></div>
+    <div class="field-row">
+      <div class="field"><label>Von</label><input type="date" id="f-date" value="${e.date}"></div>
+      <div class="field"><label>Bis</label><input type="date" id="f-date-bis" value="${e.dateBis||e.date||''}"></div>
+    </div>
+    <div class="field"><label>Notizen (optional)</label><textarea id="f-notes" rows="2">${escapeHtml(e.notes||'')}</textarea></div>
+    <div class="hint">Nur für euch: Der Tag gilt im Website-Preisrechner als vergeben, zählt aber nicht als Catering. Auf der Website erscheint nur „belegt“, kein Titel und keine Notiz.</div>
+  `;
+}
+
 function renderAbwesenheitFields(e){
   return `
     <div class="field"><label>Bezeichnung</label><input type="text" id="f-anlass" value="${escapeHtml(e.anlass)}" placeholder="z. B. Sommerurlaub"></div>
@@ -3374,6 +3435,7 @@ function attachGlobalHandlers(){
         // Bezeichnung für Abwesenheiten vorbelegen, damit Kalender-Chip und
         // Website-Titel nie leer sind.
         if((e.category||'')==='abwesenheit' && !e.anlass) e.anlass = e.absenceArt || 'Urlaub';
+        if((e.category||'')==='privat' && !e.anlass) e.anlass = 'Privat';
       }
       if(val('f-people')!==undefined) e.people = val('f-people');
       if(val('f-contact')!==undefined) e.contactName = val('f-contact').trim();
