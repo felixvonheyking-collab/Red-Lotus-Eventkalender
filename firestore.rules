@@ -10,11 +10,15 @@ rules_version = '2';
 //    vermutlich Kopier-Artefakt; bitte einmal mit der Konsole abgleichen)
 //  - Komma nach dem letzten Listeneintrag entfernt
 //
-// Bekannte, BEWUSSTE Kompromisse (Audit 22.08.2026, siehe AUDIT-2026-08-22.md):
-//  - orders: öffentliches Update auf status/readyAt/items/paid/released — nötig für
-//    loginlose Tablets, ABER: auch Fremde könnten z. B. "paid" umschalten.
-//    Empfehlung mittelfristig: Firebase App Check aktivieren.
-//  - alerts: komplett offen (Lesen+Schreiben) — nur REIS!-Signal, kein Schaden außer Spam.
+// Änderung Dezember 2026 (Absicherung Bestellsystem, „Teil 2“ aus dem Audit):
+//  - orders und alerts nur noch für Team-Konten. Preisrechner, Küchen- und
+//    Kundendisplay werden einmal pro Gerät angemeldet (team-login.js).
+//    Vorher waren Bestellungen (inkl. Namen bei Vorbestellungen) öffentlich
+//    lesbar und von Fremden änderbar.
+//  - Die Kunden-Statusseite (bestellstatus.html) liest weiter über die Cloud
+//    Function getOrderStatus (nur Nummer, Status, Gerichte; keine Namen).
+//  - Die Datei firestore.rules im Functions-Repo ist ein veralteter Stand
+//    und wird NICHT veröffentlicht (firebase.json dort enthält keine Regeln).
 // ============================================================================
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -31,27 +35,27 @@ service cloud.firestore {
     match /{document=**} {
       allow read, write: if isTeamMember();
     }
-    // Bestellsystem (Küchen-/Kundenbildschirm/Preisrechner): läuft ohne
-    // Login auf fest montierten Tablets. Lesen ist öffentlich (nur Nummer +
-    // Gerichte, keine Kundendaten). Erstellt werden Bestellungen
+    // Bestellsystem (Küchen-/Kundenbildschirm/Preisrechner): die Tablets sind
+    // einmalig mit einem Team-Konto angemeldet. Erstellt werden Bestellungen
     // ausschließlich über die Cloud Function "createOrder" (Admin-SDK,
     // umgeht diese Regeln). Von den Bildschirmen aus dürfen nur Status,
     // Zeitstempel, die einzelnen Gericht-Abhak-Zustände ("items"), der
     // Bezahlt-Status ("paid", wichtig für Vorbestellungen) und die
     // Küchen-Freigabe ("released") geändert werden.
     match /orders/{orderId} {
-      allow read: if true;
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readyAt', 'items', 'paid', 'released']);
+      allow read: if isTeamMember();
+      allow update: if isTeamMember() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readyAt', 'items', 'paid', 'released']);
       allow create, delete: if false;
     }
-    // REIS!-Alarm: gemeinsames Signal zwischen Küchenbildschirm und
-    // Preisrechner, ohne Login. Enthält keine sensiblen Daten.
+    // REIS!- und BOXEN/DECKEL-Alarm: gemeinsames Signal zwischen
+    // Küchenbildschirm und Preisrechner — nur für freigeschaltete Geräte.
     match /alerts/{alertId} {
-      allow read, write: if true;
+      allow read, write: if isTeamMember();
     }
     // Öffentlicher Speiseplan/News/Streetfood-Karte auf den Websites:
     // nur Lesen, kein Login. Geschrieben wird ausschließlich aus der App
-    // von Team-Mitgliedern (deckt auch website/streetfood_karte ab).
+    // von Team-Mitgliedern (deckt auch website/streetfood_karte und
+    // website/truck_<marke> ab — Katalog/Tagesauswahl/„Heute am Truck“ aus dem Preisrechner).
     match /website/{docId} {
       allow read: if true;
       allow write: if isTeamMember();
