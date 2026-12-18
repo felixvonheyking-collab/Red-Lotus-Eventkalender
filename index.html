@@ -2454,8 +2454,161 @@ function renderHeader(){
   </header>`;
 }
 
+/* ============================= ORGANISATIONSKALENDER ============================= */
+// Zweite Kalenderseite (Felix, 19.12.2026): Fristen, Ämter- und Bewerbungstermine.
+// Quelle ist der Google Kalender info@redlotus-asianfood.com — dort trägt der
+// Sekretär-Agent Termine mit dem Titel-Präfix "[Orga] " ein. Angezeigt wird nur,
+// was mit diesem Präfix beginnt; die synchronisierten Event-Termine bleiben im
+// Eventkalender. Ist das verbundene Google-Konto nicht info@…, muss der Kalender
+// info@redlotus-asianfood.com für dieses Konto freigegeben sein.
+const ORGA_CALENDAR_ID = 'info@redlotus-asianfood.com';
+const ORGA_PREFIX = '[Orga] ';
+const ORGA_MODE_KEY = 'rl_cal_mode_v1';
+let orga = { key:null, loading:false, error:null, items:[] };
+try{ state.calMode = localStorage.getItem(ORGA_MODE_KEY)==='orga' ? 'orga' : 'event'; }catch(e){ state.calMode = 'event'; }
+
+function orgaMonthKey(){ return state.viewYear+'-'+state.viewMonth; }
+function orgaItemDate(ev){ return (ev.start && (ev.start.date || (ev.start.dateTime||'').slice(0,10))) || ''; }
+function orgaItemsForDay(iso){ return orga.items.filter(ev=>orgaItemDate(ev)===iso); }
+function orgaTitle(ev){ return (ev.summary||'').replace(/^\[Orga\]\s*/,''); }
+
+async function loadOrgaEvents(force){
+  const key = orgaMonthKey();
+  if(!gcalAccessToken || orga.loading) return;
+  if(!force && orga.key===key && !orga.error) return;
+  orga.loading = true; orga.error = null; orga.key = key;
+  const y = state.viewYear, m = state.viewMonth;
+  const timeMin = new Date(y, m, 1).toISOString();
+  const timeMax = new Date(y, m+1, 1).toISOString();
+  const url = 'https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(ORGA_CALENDAR_ID)+'/events'
+    +'?singleEvents=true&orderBy=startTime&maxResults=250&q='+encodeURIComponent('[Orga]')
+    +'&timeMin='+encodeURIComponent(timeMin)+'&timeMax='+encodeURIComponent(timeMax);
+  try{
+    const res = await fetch(url, { headers:{ 'Authorization':'Bearer '+gcalAccessToken } });
+    if(res.status===401){ gcalAccessToken = null; orga.error = 'expired'; }
+    else if(res.status===403 || res.status===404){ orga.error = 'noaccess'; }
+    else if(!res.ok){ orga.error = 'other'; }
+    else {
+      const data = await res.json();
+      orga.items = (data.items||[]).filter(ev=>(ev.summary||'').startsWith('[Orga]'));
+    }
+  }catch(e){ orga.error = 'other'; }
+  orga.loading = false;
+  if(state.tab==='kalender' && state.calMode==='orga') render();
+}
+
+async function createOrgaEvent(title, iso, note){
+  if(!gcalAccessToken){ showToast('Bitte zuerst mit Google Kalender verbinden.', true); return false; }
+  const [y,m,d] = iso.split('-').map(Number);
+  const end = new Date(y, m-1, d+1);
+  const body = {
+    summary: ORGA_PREFIX + title,
+    description: (note||'') + (note ? '\n\n' : '') + 'Angelegt im Red-Lotus-Organisationskalender.',
+    start: { date: iso },
+    end: { date: isoDate(end.getFullYear(), end.getMonth(), end.getDate()) },
+    colorId: '11'
+  };
+  try{
+    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(ORGA_CALENDAR_ID)+'/events', {
+      method:'POST', headers:{ 'Authorization':'Bearer '+gcalAccessToken, 'Content-Type':'application/json' }, body: JSON.stringify(body)
+    });
+    if(res.status===401){ gcalAccessToken = null; showToast('Google-Verbindung abgelaufen, bitte neu verbinden.', true); render(); return false; }
+    if(!res.ok){ showToast('Termin konnte nicht gespeichert werden (kein Zugriff auf den Organisationskalender?).', true); return false; }
+    showToast('Orga-Termin gespeichert ✓', false);
+    await loadOrgaEvents(true);
+    return true;
+  }catch(e){ showToast('Termin konnte nicht gespeichert werden.', true); return false; }
+}
+
+function renderCalModeSwitch(){
+  const on = state.calMode==='orga';
+  return `
+  <div class="cal-mode-switch" role="group" aria-label="Kalender wählen" style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
+    <button type="button" class="btn sm ${on?'ghost':'gold'}" data-calmode="event" aria-pressed="${!on}">Eventkalender</button>
+    <button type="button" class="btn sm ${on?'gold':'ghost'}" data-calmode="orga" aria-pressed="${on}">Organisationskalender</button>
+  </div>`;
+}
+
+function renderOrgaKalender(){
+  const y = state.viewYear, m = state.viewMonth;
+  const head = `
+  <div class="cal-head">
+    <h2 class="wordmark">${MONTHS[m]} ${y} <span style="font-size:.5em;opacity:.7;">· Organisation</span></h2>
+    <div class="cal-nav">
+      <button type="button" id="prevMonth">‹</button>
+      <button type="button" class="today-btn" id="gotoToday">Heute</button>
+      <button type="button" id="nextMonth">›</button>
+    </div>
+  </div>`;
+  if(!gcalAccessToken){
+    return renderCalModeSwitch() + head + `
+    <div class="panel">
+      <p style="margin-top:0;">Der Organisationskalender zeigt Fristen, Ämter- und Bewerbungstermine aus dem Google Kalender <b>${escapeHtml(ORGA_CALENDAR_ID)}</b> (alle Termine mit „[Orga]“ im Titel).</p>
+      <button type="button" class="btn gold sm" id="orgaConnectBtn">Mit Google Kalender verbinden</button>
+    </div>`;
+  }
+  if(orga.key!==orgaMonthKey() && !orga.loading) setTimeout(()=>loadOrgaEvents(false), 0);
+  let notice = '';
+  if(orga.loading) notice = `<div class="empty-state">Lade Orga-Termine …</div>`;
+  else if(orga.error==='noaccess') notice = `<div class="panel"><b>Kein Zugriff auf ${escapeHtml(ORGA_CALENDAR_ID)}.</b><br>Wenn du mit felix.vonheyking@gmail.com verbunden bist: Im Google Kalender von ${escapeHtml(ORGA_CALENDAR_ID)} unter Einstellungen → „Für bestimmte Personen freigeben“ dein privates Konto mit „Änderungen an Terminen vornehmen“ hinzufügen. Oder in den Einstellungen mit ${escapeHtml(ORGA_CALENDAR_ID)} verbinden.</div>`;
+  else if(orga.error==='expired') notice = `<div class="panel">Google-Verbindung abgelaufen. <button type="button" class="btn gold sm" id="orgaConnectBtn">Neu verbinden</button></div>`;
+  else if(orga.error) notice = `<div class="panel">Orga-Termine konnten nicht geladen werden. <button type="button" class="btn ghost sm" id="orgaReloadBtn">Erneut versuchen</button></div>`;
+
+  const firstDow = (new Date(y,m,1).getDay()+6)%7;
+  const daysInMonth = new Date(y,m+1,0).getDate();
+  let cells = '';
+  for(let i=0;i<firstDow;i++) cells += `<div class="day empty"></div>`;
+  for(let d=1; d<=daysInMonth; d++){
+    const iso = isoDate(y,m,d);
+    const items = orgaItemsForDay(iso);
+    let chips = items.slice(0,2).map(ev=>`<div class="evt-chip" style="background:#b8322a;">${escapeHtml(orgaTitle(ev))}</div>`).join('');
+    if(items.length>2) chips += `<div class="evt-more">+${items.length-2} weitere</div>`;
+    cells += `<div class="day ${iso===todayISO()?'today':''}" data-date="${iso}"><div class="num">${d}</div>${chips}</div>`;
+  }
+  const sel = state.selectedDate;
+  return renderCalModeSwitch() + head + notice + `
+  <div class="grid">
+    ${DOWS.map(d=>`<div class="dow">${d}</div>`).join('')}
+    ${cells}
+  </div>
+  ${sel ? renderOrgaDayPanel(sel) : ''}`;
+}
+
+function renderOrgaDayPanel(iso){
+  const [y,m,d] = iso.split('-').map(Number);
+  const items = orgaItemsForDay(iso);
+  const dateLabel = new Date(y,m-1,d).toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
+  return `
+  <div class="panel">
+    <h3 style="margin:0 0 12px;">${dateLabel}</h3>
+    ${items.length===0 ? `<div class="empty-state">Keine Orga-Termine an diesem Tag.</div>` : `
+    <div class="day-events-list">
+      ${items.map(ev=>`
+      <div class="evt-row" style="border-left:4px solid #b8322a;">
+        <div class="info">
+          <b>${escapeHtml(orgaTitle(ev))}</b>
+          ${ev.description ? `<div class="meta" style="white-space:pre-line;">${escapeHtml(ev.description)}</div>` : ''}
+        </div>
+        <div class="actions">
+          ${ev.htmlLink ? `<a class="btn ghost sm" href="${escapeHtml(ev.htmlLink)}" target="_blank" rel="noopener" style="text-decoration:none;">In Google Kalender öffnen</a>` : ''}
+        </div>
+      </div>`).join('')}
+    </div>`}
+    <form id="orgaAddForm" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:flex-end;">
+      <label style="flex:1 1 200px;display:flex;flex-direction:column;gap:4px;font-size:12px;">Neuer Orga-Termin
+        <input id="orgaTitle" required placeholder="z. B. Frist Bewerbung Stadtfest" style="padding:8px;">
+      </label>
+      <label style="flex:2 1 240px;display:flex;flex-direction:column;gap:4px;font-size:12px;">Notiz (optional)
+        <input id="orgaNote" placeholder="Link, Ansprechpartner …" style="padding:8px;">
+      </label>
+      <button type="submit" class="btn gold sm">+ Hinzufügen</button>
+    </form>
+  </div>`;
+}
+
 /* ============================= KALENDER TAB ============================= */
 function renderKalenderTab(){
+  if(state.calMode==='orga') return renderOrgaKalender();
   const y = state.viewYear, m = state.viewMonth;
   const firstDow = (new Date(y,m,1).getDay()+6)%7; // Monday=0
   const daysInMonth = new Date(y,m+1,0).getDate();
@@ -2474,6 +2627,7 @@ function renderKalenderTab(){
   }
   const sel = state.selectedDate;
   return `
+  ${renderCalModeSwitch()}
   <div class="cal-head">
     <h2 class="wordmark">${MONTHS[m]} ${y}</h2>
     <div class="cal-nav">
@@ -3159,6 +3313,27 @@ function attachGlobalHandlers(){
   const app = document.getElementById('app');
 
   app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; render(); });
+
+  app.querySelectorAll('[data-calmode]').forEach(b=>b.onclick=()=>{
+    state.calMode = b.dataset.calmode==='orga' ? 'orga' : 'event';
+    try{ localStorage.setItem(ORGA_MODE_KEY, state.calMode); }catch(e){}
+    state.selectedDate = null; state.editingEvent = null;
+    render();
+  });
+  const orgaConnectBtn = document.getElementById('orgaConnectBtn');
+  if(orgaConnectBtn) orgaConnectBtn.onclick = ()=>{ orga.key = null; connectGoogleCalendar(); };
+  const orgaReloadBtn = document.getElementById('orgaReloadBtn');
+  if(orgaReloadBtn) orgaReloadBtn.onclick = ()=>loadOrgaEvents(true);
+  const orgaAddForm = document.getElementById('orgaAddForm');
+  if(orgaAddForm) orgaAddForm.onsubmit = async (ev)=>{
+    ev.preventDefault();
+    const t = (document.getElementById('orgaTitle').value||'').trim();
+    const n = (document.getElementById('orgaNote').value||'').trim();
+    if(!t || !state.selectedDate) return;
+    const btn = orgaAddForm.querySelector('button[type=submit]'); if(btn) btn.disabled = true;
+    const ok = await createOrgaEvent(t, state.selectedDate, n);
+    if(!ok && btn) btn.disabled = false;
+  };
 
   const prev = document.getElementById('prevMonth');
   if(prev) prev.onclick = ()=>{ state.viewMonth--; if(state.viewMonth<0){state.viewMonth=11;state.viewYear--;} render(); };
