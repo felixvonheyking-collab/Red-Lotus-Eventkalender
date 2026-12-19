@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Red Lotus · Marketing- & Strategiezentrale</title>
+<meta name="theme-color" content="#1c1b1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RL Zentrale">
+<link rel="manifest" href="manifest-zentrale.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Jost:wght@400;500;600&display=swap">
+<!--
+  Marketing- & Strategiezentrale (Felix, 19.12.2026)
+  Eigene Web-App neben dem Kalender. Liest die Google Sheets, die die Agenten
+  füllen (Lokal-Radar, Konkurrenz, Nützliche Kontakte), direkt über die
+  Google Sheets API mit Felix' Google-Login (nur Lesen). Standplatz-Radar und
+  To-dos leben in Claude und sind verlinkt.
+  Voraussetzung im Google-Cloud-Projekt des OAuth-Clients: "Google Sheets API" aktiviert.
+-->
+<style>
+:root{--bg:#1c1b1a;--card:#262422;--line:#3b3733;--ink:#f3ece3;--mute:#b5aaa0;--red:#d9473a;--gold:#c9a35e}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Jost,system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+h1,h2{font-family:"Cormorant Garamond",Georgia,serif;font-weight:700;line-height:1.05;margin:0}
+a{color:var(--gold)}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding:calc(env(safe-area-inset-top) + 18px) 0 16px;border-bottom:2px solid var(--red);background:#151412}
+.top h1{font-size:clamp(32px,7vw,46px)}
+.top .sub{margin:6px 0 0;color:var(--mute);font-size:15px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-height:44px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;gap:6px;font-size:15px}
+.btn.gold{background:var(--gold);border-color:var(--gold);color:#1c1b1a;font-weight:600}
+.state{font-size:13px;color:var(--mute)}
+</style>
+<header class="top">
+  <div class="wrap">
+    <h1>Marketing- & Strategiezentrale</h1>
+    <p class="sub">Red Lotus Asian Food · Standplätze, Konkurrenz, Neueröffnungen, Kontakte</p>
+    <div class="bar">
+      <button class="btn gold" id="connectBtn" hidden>Mit Google verbinden</button>
+      <button class="btn" id="reloadBtn" hidden>Aktualisieren</button>
+      <span class="state" id="state">Lade …</span>
+    </div>
+  </div>
+</header>
+
+<style>
+.sec{padding:22px 0 4px}
+.sec h2{font-size:28px;margin-bottom:10px}
+.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.q{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;text-decoration:none;color:var(--ink);display:flex;flex-direction:column;gap:4px;min-height:84px}
+.q b{font-size:16px}
+.q span{font-size:13px;color:var(--mute)}
+.q.main{border-color:var(--gold)}
+</style>
+<section class="sec">
+  <div class="wrap">
+    <h2>Schnellzugriff</h2>
+    <div class="quick">
+      <a class="q main" href="https://claude.ai/artifact/HZKw7PQQq8vhJvVHq4JekY" target="_blank" rel="noopener"><b>Standplatz-Radar</b><span>Events, Potenzial, Bewerbungen</span></a>
+      <a class="q main" href="https://claude.ai/artifact/CAaxMNFwtB69KjTzmdRHMZ" target="_blank" rel="noopener"><b>To-dos & Notizen</b><span>Deine Aufgabenliste</span></a>
+      <a class="q" href="./index.html"><b>Kalender</b><span>Events & Organisation</span></a>
+      <a class="q" href="https://drive.google.com/drive/folders/1X28_8J-xj_YmEeQJWjLenxKcW5v8aW2J" target="_blank" rel="noopener"><b>Marketing-Ordner</b><span>Monatsberichte</span></a>
+      <a class="q" href="https://drive.google.com/drive/folders/1rTopdsTfWoCg56BF-gUiHXMdWseJrZbo" target="_blank" rel="noopener"><b>Buchhaltung</b><span>Belege für die Steuerberaterin</span></a>
+    </div>
+  </div>
+</section>
+
+<style>
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.ag{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.ag b{display:block}
+.ag .w{font-size:14px;color:var(--gold)}
+.ag p{margin:4px 0 0;font-size:14px;color:var(--mute)}
+</style>
+<section class="sec">
+  <div class="wrap">
+    <h2>Deine Agenten</h2>
+    <div class="agents" id="agents"></div>
+    <p class="state">Ergebnisse kommen als Push-Nachricht in der Claude-App. Starten oder pausieren kannst du sie dort unter „Geplante Aufgaben“.</p>
+  </div>
+</section>
+
+<style>
+.tw{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+tr:last-child td{border-bottom:0}
+.new{display:inline-block;background:var(--red);color:#fff;font-size:12px;font-weight:600;border-radius:4px;padding:1px 6px}
+.hi{color:var(--red);font-weight:600}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.head h2{margin:0}
+.empty{padding:16px 14px;color:var(--mute)}
+@media(max-width:640px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<section class="sec">
+  <div class="wrap">
+    <div class="head"><h2>Neu in Biberach & Laupheim</h2><a href="https://docs.google.com/spreadsheets/d/1CCdO8V_ss1NfL28cZaxpbApClrpV9a2K-2O1z7102lA/edit" target="_blank" rel="noopener">Tabelle öffnen</a></div>
+    <div class="tw"><div class="empty" id="lokal">Noch nicht geladen.</div></div>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="wrap">
+    <div class="head"><h2>Konkurrenz</h2><a href="https://docs.google.com/spreadsheets/d/1X27LzVC_srfRtZDVnIZWyl5IrPzeZH8PJJJIf57TZi8/edit" target="_blank" rel="noopener">Tabelle öffnen</a></div>
+    <div class="tw"><div class="empty" id="konk">Noch nicht geladen.</div></div>
+  </div>
+</section>
+
+<style>
+.kf{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.kf button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px}
+.kf button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#1c1b1a}
+.kc{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px}
+.k{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:4px}
+.k .cat{font-size:12px;color:var(--gold);font-weight:600}
+.k b{font-size:17px;line-height:1.3}
+.k .why{font-size:14px}
+.k .ask{font-size:14px;color:var(--mute)}
+.k .way{font-size:14px;overflow-wrap:anywhere}
+.k .info{font-size:13px;border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
+.k .st{font-size:12px;color:var(--mute)}
+footer{padding:26px 0 40px;font-size:13px;color:var(--mute)}
+</style>
+<section class="sec">
+  <div class="wrap">
+    <div class="head"><h2>Nützliche Kontakte</h2><a href="https://docs.google.com/spreadsheets/d/15GjiClfu2US8jwL2APw42tKc1a1z8hocKaxcRfEuKzc/edit" target="_blank" rel="noopener">Status pflegen</a></div>
+    <div class="kf" id="kfilter" role="group" aria-label="Kategorie filtern"></div>
+    <div class="kc" id="kontakte"><div class="empty">Noch nicht geladen.</div></div>
+  </div>
+</section>
+<footer><div class="wrap">Liest nur. Daten kommen aus deinem Google Drive, gefüllt von den Agenten. Verwaltung (Belege, Catering-Anfragen, Fristen) macht der Sekretär getrennt davon.</div></footer>
+
+<script>
+{
+const CLIENT_ID = "864967561482-7qeln3l8628vvuug4vr4o4l35crqkdkj.apps.googleusercontent.com";
+const SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const TOKEN_KEY = "rl_zentrale_token_v1", CACHE_KEY = "rl_zentrale_cache_v1";
+const SHEETS = {
+  lokal: "1CCdO8V_ss1NfL28cZaxpbApClrpV9a2K-2O1z7102lA",
+  konk: "1X27LzVC_srfRtZDVnIZWyl5IrPzeZH8PJJJIf57TZi8",
+  kontakte: "15GjiClfu2US8jwL2APw42tKc1a1z8hocKaxcRfEuKzc"
+};
+const AGENTS = [
+  ["Standplatz-Radar","Mo + Do, 6:36","Neue Events und offene Bewerbungen im Umkreis von 50 km."],
+  ["Potenzial & Bewerbungen","Mo, 8:13","Rechnet, welche Events sich lohnen, und legt Mail-Entwürfe in Gmail an."],
+  ["Marketing-Berater","Fr, 7:52","Konkurrenz, Chancen, Trends, Google, neue Kontakte. Monatsbericht am 1. Freitag."],
+  ["Lokal-Radar","Fr, 11:37 (in der Reisezeit auch Mo)","Neue Restaurants, Foodtrucks und Marktstände in Biberach und Laupheim."]
+];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https:\/\//.test(String(u||"")) ? u : "";
+let token = null, tokenClient = null, data = {}, kCat = "";
+
+$("agents").innerHTML = AGENTS.map(([n,w,t]) => `<div class="ag"><b>${esc(n)}</b><span class="w">${esc(w)}</span><p>${esc(t)}</p></div>`).join("");
+
+function loadToken(){ try{ const t = JSON.parse(localStorage.getItem(TOKEN_KEY)||"null"); if(t && t.exp > Date.now()+60000) return t.v; }catch(e){} return null; }
+function saveToken(v, sec){ try{ localStorage.setItem(TOKEN_KEY, JSON.stringify({v, exp: Date.now() + (sec||3600)*1000})); }catch(e){} }
+function loadCache(){ try{ return JSON.parse(localStorage.getItem(CACHE_KEY)||"null"); }catch(e){ return null; } }
+function saveCache(){ try{ localStorage.setItem(CACHE_KEY, JSON.stringify({at: Date.now(), data})); }catch(e){} }
+
+function table(el, rows, cols, opts){
+  const box = $(el);
+  if(!rows || rows.length < 2){ box.className = "empty"; box.textContent = opts.empty; return; }
+  const head = rows[0];
+  const body = rows.slice(1).filter(r => r.some(Boolean)).reverse().slice(0, 40);
+  if(!body.length){ box.className = "empty"; box.textContent = opts.empty; return; }
+  box.className = "";
+  box.innerHTML = `<table class="stack"><thead><tr>${cols.map(i=>`<th>${esc(head[i]||"")}</th>`).join("")}</tr></thead><tbody>${body.map(r=>`<tr>${cols.map(i=>{
+    const v = r[i] ?? "", u = safeUrl(v), l = esc(head[i]||"");
+    if(u) return `<td data-l="${l}"><a href="${esc(u)}" target="_blank" rel="noopener">Link</a></td>`;
+    if(opts.badge===i && /neu/i.test(v)) return `<td data-l="${l}"><span class="new">NEU</span></td>`;
+    if(opts.hot===i && /^hoch/i.test(v)) return `<td data-l="${l}"><span class="hi">${esc(v)}</span></td>`;
+    return `<td data-l="${l}">${esc(v)}</td>`;}).join("")}</tr>`).join("")}</tbody></table>`;
+}
+function kontakte(){
+  const rows = (data.kontakte||[]).slice(1).filter(r => r[1] && !/kein Interesse/i.test(r[8]||""));
+  const cats = [...new Set(rows.map(r => r[0]).filter(Boolean))];
+  $("kfilter").innerHTML = cats.length > 1 ? [["","Alle"], ...cats.map(c=>[c,c])].map(([k,v]) => `<button data-kc="${esc(k)}" aria-pressed="${kCat===k}">${esc(v)}</button>`).join("") : "";
+  const list = rows.filter(r => !kCat || r[0] === kCat);
+  if(!list.length){ $("kontakte").innerHTML = `<div class="empty">${data.kontakte ? "Noch keine Kontakte. Der Marketing-Agent füllt die Liste." : "Noch nicht geladen."}</div>`; return; }
+  $("kontakte").innerHTML = list.map(r => {
+    const way = String(r[5]||""), u = safeUrl(way.split(/\s+/).find(w => /^https:\/\//.test(w)) || "");
+    return `<div class="k"><span class="cat">${esc(r[0])}${r[2] ? " · "+esc(r[2]) : ""}</span><b>${esc(r[1])}</b>
+      ${r[3] ? `<div class="why">${esc(r[3])}</div>` : ""}
+      ${r[4] ? `<div class="ask">Ansatz: ${esc(r[4])}</div>` : ""}
+      ${way ? `<div class="way">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(way)}</a>` : esc(way)}</div>` : ""}
+      ${r[6] ? `<div class="info">${esc(r[6])}</div>` : ""}
+      <span class="st">${esc(r[8]||"neu")}${r[9] ? " · seit "+esc(r[9]) : ""}</span></div>`;
+  }).join("");
+}
+function render(){
+  table("lokal", data.lokal, [0,1,2,3,4,7,9,8], {empty: data.lokal ? "Noch keine Einträge. Der erste Lauf erfasst die Ausgangslage." : "Noch nicht geladen.", badge:7, hot:9});
+  table("konk", data.konk, [0,1,2,3,5,6,7,9,4], {empty: data.konk ? "Noch keine Beobachtungen." : "Noch nicht geladen."});
+  kontakte();
+}
+
+async function fetchSheet(id){
+  const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/A1:J400`, {headers:{Authorization:"Bearer "+token}});
+  if(r.status === 401){ const e = new Error("auth"); e.code = 401; throw e; }
+  if(!r.ok){ let msg = ""; try{ msg = (await r.json()).error?.message || ""; }catch(e){} const e = new Error(msg||"fehler"); e.code = r.status; throw e; }
+  return (await r.json()).values || [];
+}
+async function loadAll(){
+  if(!token){ showConnect(); return; }
+  $("state").textContent = "Lade …";
+  try{
+    const [lokal, konk, kont] = await Promise.all([fetchSheet(SHEETS.lokal), fetchSheet(SHEETS.konk), fetchSheet(SHEETS.kontakte)]);
+    data = {lokal, konk, kontakte: kont}; saveCache(); render();
+    $("state").textContent = "Stand: " + new Date().toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+    $("connectBtn").hidden = true; $("reloadBtn").hidden = false;
+  }catch(e){
+    if(e.code === 401){ token = null; try{localStorage.removeItem(TOKEN_KEY)}catch(x){} showConnect("Google-Verbindung abgelaufen."); return; }
+    if(e.code === 403 && /has not been used|disabled|not enabled/i.test(e.message)){
+      $("state").innerHTML = 'Die Google Sheets API ist im Google-Cloud-Projekt noch nicht aktiviert. <a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener">Hier einmal aktivieren</a>, dann „Aktualisieren“.';
+    } else {
+      $("state").textContent = "Konnte nicht laden (" + (e.message||"Fehler") + "). Unten siehst du den letzten Stand.";
+    }
+    $("reloadBtn").hidden = false;
+  }
+}
+function showConnect(msg){ $("connectBtn").hidden = false; $("reloadBtn").hidden = true; $("state").textContent = msg || "Einmal mit deinem Google-Konto verbinden (felix.vonheyking@gmail.com), um die Tabellen zu sehen."; }
+
+function loadGis(){
+  return new Promise((res, rej) => {
+    if(window.google && google.accounts) return res();
+    const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = () => res(); s.onerror = () => rej(new Error("Google-Skript nicht erreichbar")); document.head.appendChild(s);
+  });
+}
+async function connect(){
+  try{
+    await loadGis();
+    if(!tokenClient){
+      tokenClient = google.accounts.oauth2.initTokenClient({client_id: CLIENT_ID, scope: SCOPE, callback: resp => {
+        if(resp && resp.access_token){ token = resp.access_token; saveToken(token, resp.expires_in); loadAll(); }
+        else $("state").textContent = "Verbindung abgebrochen.";
+      }});
+    }
+    tokenClient.requestAccessToken();
+  }catch(e){ $("state").textContent = "Google-Anmeldung konnte nicht starten."; }
+}
+
+$("connectBtn").addEventListener("click", connect);
+$("reloadBtn").addEventListener("click", () => token ? loadAll() : connect());
+$("kfilter").addEventListener("click", e => { const b = e.target.closest("[data-kc]"); if(b){ kCat = b.dataset.kc; kontakte(); } });
+
+const cache = loadCache();
+if(cache && cache.data){ data = cache.data; render(); }
+token = loadToken();
+if(token) loadAll(); else { showConnect(); if(cache && cache.at) $("state").textContent += " Unten der Stand vom " + new Date(cache.at).toLocaleDateString("de-DE") + "."; }
+
+if("serviceWorker" in navigator){ window.addEventListener("load", () => { navigator.serviceWorker.register("sw-zentrale.js", {scope: "./zentrale.html"}).catch(()=>{}); }); }
+}
+</script>
+</body>
+</html>

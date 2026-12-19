@@ -1,0 +1,18 @@
+{
+  "id": "./zentrale.html",
+  "name": "Red Lotus Marketing- & Strategiezentrale",
+  "short_name": "RL Zentrale",
+  "description": "Standplatz-Radar, Konkurrenz, Neueröffnungen in Biberach und Laupheim und nützliche Kontakte für Red Lotus Asian Food",
+  "start_url": "./zentrale.html",
+  "scope": "./zentrale.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c1b1a",
+  "theme_color": "#1c1b1a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-192-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
