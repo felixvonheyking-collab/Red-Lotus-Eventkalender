@@ -66,6 +66,28 @@ button{font:inherit;color:inherit;cursor:pointer}
 .q span{font-size:13px;color:var(--mute)}
 .q.main{border-color:var(--gold)}
 </style>
+<style>
+.soon{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.box h3{margin:0 0 8px;font-size:15px;color:var(--gold);font-weight:600}
+.box ul{list-style:none;margin:0;padding:0}
+.box li{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.box li:first-child{border-top:0}
+.box li .d{color:var(--mute);font-size:14px}
+.box li small{display:block;color:var(--mute);font-size:13px}
+.box .empty{padding:6px 0}
+.box .btn{margin-top:6px}
+</style>
+<section class="sec">
+  <div class="wrap">
+    <h2>Was ansteht</h2>
+    <div class="soon">
+      <div class="box"><h3>Termine · nächste 14 Tage</h3><div id="evBox"><div class="empty">Lade …</div></div></div>
+      <div class="box"><h3>Orga-Fristen · nächste 30 Tage</h3><div id="orgaBox"><div class="empty">Noch nicht geladen.</div></div></div>
+    </div>
+  </div>
+</section>
+
 <section class="sec">
   <div class="wrap">
     <h2>Schnellzugriff</h2>
@@ -148,8 +170,9 @@ footer{padding:26px 0 40px;font-size:13px;color:var(--mute)}
 <script>
 {
 const CLIENT_ID = "864967561482-7qeln3l8628vvuug4vr4o4l35crqkdkj.apps.googleusercontent.com";
-const SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
-const TOKEN_KEY = "rl_zentrale_token_v1", CACHE_KEY = "rl_zentrale_cache_v1";
+const SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/calendar.readonly";
+const ORGA_CAL = "info@redlotus-asianfood.com";
+const TOKEN_KEY = "rl_zentrale_token_v2", CACHE_KEY = "rl_zentrale_cache_v1";
 const SHEETS = {
   lokal: "1CCdO8V_ss1NfL28cZaxpbApClrpV9a2K-2O1z7102lA",
   konk: "1X27LzVC_srfRtZDVnIZWyl5IrPzeZH8PJJJIf57TZi8",
@@ -163,6 +186,8 @@ const AGENTS = [
 ];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+window.fmtDay = s => { if(!s) return ""; const d = new Date(s+"T00:00:00"); return isNaN(d) ? s : d.toLocaleDateString("de-DE",{weekday:"short",day:"2-digit",month:"2-digit"}); };
+const fmtDay = window.fmtDay;
 const safeUrl = u => /^https:\/\//.test(String(u||"")) ? u : "";
 let token = null, tokenClient = null, data = {}, kCat = "";
 
@@ -209,6 +234,25 @@ function render(){
   kontakte();
 }
 
+
+async function loadOrga(){
+  const box = $("orgaBox");
+  if(!token){ box.innerHTML = '<div class="empty">Mit Google verbinden (oben), dann erscheinen hier die [Orga]-Fristen.</div>'; return; }
+  const now = new Date(), end = new Date(now.getTime() + 30*864e5);
+  const url = "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(ORGA_CAL) + "/events?singleEvents=true&orderBy=startTime&maxResults=50&q=" + encodeURIComponent("[Orga]") + "&timeMin=" + encodeURIComponent(new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()) + "&timeMax=" + encodeURIComponent(end.toISOString());
+  try{
+    const r = await fetch(url, {headers:{Authorization:"Bearer "+token}});
+    if(r.status === 403 || r.status === 404){ box.innerHTML = '<div class="empty">Kein Zugriff auf den Kalender ' + esc(ORGA_CAL) + '. Einmal für dein Konto freigeben (siehe To-do), dann „Aktualisieren“.</div>'; return; }
+    if(!r.ok) throw new Error(r.status);
+    const items = ((await r.json()).items || []).filter(e => (e.summary||"").startsWith("[Orga]"));
+    if(!items.length){ box.innerHTML = '<div class="empty">Keine Fristen in den nächsten 30 Tagen.</div>'; return; }
+    box.innerHTML = "<ul>" + items.map(e => {
+      const d = (e.start && (e.start.date || (e.start.dateTime||"").slice(0,10))) || "";
+      const t = (e.summary||"").replace(/^\[Orga\]\s*/, "");
+      return `<li><span class="d">${esc(fmtDay(d))}</span><span>${esc(t)}</span></li>`;
+    }).join("") + "</ul>";
+  }catch(e){ box.innerHTML = '<div class="empty">Fristen konnten nicht geladen werden.</div>'; }
+}
 async function fetchSheet(id){
   const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/A1:J400`, {headers:{Authorization:"Bearer "+token}});
   if(r.status === 401){ const e = new Error("auth"); e.code = 401; throw e; }
@@ -218,6 +262,7 @@ async function fetchSheet(id){
 async function loadAll(){
   if(!token){ showConnect(); return; }
   $("state").textContent = "Lade …";
+  loadOrga();
   try{
     const [lokal, konk, kont] = await Promise.all([fetchSheet(SHEETS.lokal), fetchSheet(SHEETS.konk), fetchSheet(SHEETS.kontakte)]);
     data = {lokal, konk, kontakte: kont}; saveCache(); render();
@@ -233,7 +278,7 @@ async function loadAll(){
     $("reloadBtn").hidden = false;
   }
 }
-function showConnect(msg){ $("connectBtn").hidden = false; $("reloadBtn").hidden = true; $("state").textContent = msg || "Einmal mit deinem Google-Konto verbinden (felix.vonheyking@gmail.com), um die Tabellen zu sehen."; }
+function showConnect(msg){ loadOrga(); $("connectBtn").hidden = false; $("reloadBtn").hidden = true; $("state").textContent = msg || "Einmal mit deinem Google-Konto verbinden (felix.vonheyking@gmail.com), um die Tabellen zu sehen."; }
 
 function loadGis(){
   return new Promise((res, rej) => {
@@ -266,6 +311,47 @@ if(token) loadAll(); else { showConnect(); if(cache && cache.at) $("state").text
 
 if("serviceWorker" in navigator){ window.addEventListener("load", () => { navigator.serviceWorker.register("sw-zentrale.js", {scope: "./zentrale.html"}).catch(()=>{}); }); }
 }
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
+import { initializeFirestore, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
+// Gleiche Firebase-Verbindung wie der Eventkalender (index.html), nur lesend.
+const app = initializeApp({
+  apiKey: "AIzaSyA0y6NWpF3N7241mA72Cj-gU_pvbqpNdD4",
+  authDomain: "red-lotus-eventkalender.firebaseapp.com",
+  projectId: "red-lotus-eventkalender",
+  storageBucket: "red-lotus-eventkalender.firebasestorage.app",
+  messagingSenderId: "864967561482",
+  appId: "1:864967561482:web:98ee51f304748e511f2af3"
+});
+const auth = getAuth(app);
+const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, "default");
+const box = document.getElementById("evBox");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CAT = {event:"Event", wochenmarkt:"Wochenmarkt", thymeandlime:"Streetfood", festivalTL:"Festival/Streetfood", sonstiges:"Sonstiges", privat:"Privat", abwesenheit:"Urlaub/Abwesenheit", muell:"Müllabfuhr"};
+const iso = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+function loginButton(msg){
+  box.innerHTML = `<div class="empty">${esc(msg)}</div><button class="btn gold" id="fbLogin">Beim Eventkalender anmelden</button>`;
+  document.getElementById("fbLogin").onclick = async () => {
+    try{ await signInWithPopup(auth, new GoogleAuthProvider()); }
+    catch(e){ box.insertAdjacentHTML("beforeend", '<div class="empty">Anmeldung abgebrochen.</div>'); }
+  };
+}
+async function loadEvents(){
+  box.innerHTML = '<div class="empty">Lade Termine …</div>';
+  const t = new Date(), from = iso(t), to = iso(new Date(t.getTime() + 14*864e5));
+  try{
+    const snap = await getDocs(query(collection(db, "events"), where("date", ">=", from), where("date", "<=", to)));
+    const list = snap.docs.map(d => d.data()).filter(e => e.category !== "muell").sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    if(!list.length){ box.innerHTML = '<div class="empty">Keine Termine in den nächsten 14 Tagen.</div>'; return; }
+    box.innerHTML = "<ul>" + list.map(e => `<li><span class="d">${esc(window.fmtDay(e.date))}</span><span>${esc(e.anlass || "Termin")}<small>${esc(CAT[e.category||"event"] || "")}${e.people ? " · " + esc(e.people) + " Pers." : ""}</small></span></li>`).join("") + "</ul>";
+  }catch(e){
+    if(e && e.code === "permission-denied") loginButton("Dieses Konto darf die Termine nicht sehen. Bitte mit einem Team-Konto anmelden.");
+    else box.innerHTML = '<div class="empty">Termine konnten nicht geladen werden.</div>';
+  }
+}
+onAuthStateChanged(auth, user => { if(user) loadEvents(); else loginButton("Einmal mit deinem Team-Konto anmelden, dann siehst du hier deine Termine."); });
 </script>
 </body>
 </html>

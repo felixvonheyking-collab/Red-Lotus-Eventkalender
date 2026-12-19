@@ -1539,11 +1539,7 @@ function renderInventarTab(){
     ${renderInventoryCoreAdmin()}
   </div>
   ${renderAblaufListsPanel()}
-  <div class="panel">
-    <h3>Abhaken &amp; Arbeiten</h3>
-    <p class="hint" style="margin-bottom:12px;">Zum Abhaken am Einsatztag gibt es weiterhin die eigene Inventar-&amp;-Ablauf-Ansicht fürs Team.</p>
-    <a href="inventarablauf.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">📋 Inventar &amp; Ablauf öffnen</a>
-  </div>`;
+`;
 }
 
 /* Thyme & Lime: eigener, komplett freier Katalog — nur "+"-Einträge mit
@@ -2445,11 +2441,10 @@ function renderHeader(){
       <button type="button" data-tab="inventar" class="${state.tab==='inventar'?'active':''}">Inventar</button>
       <button type="button" data-tab="einstellungen" class="${state.tab==='einstellungen'?'active':''}">Einstellungen</button>
       <a href="einkaufsliste.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Einkaufsliste">🛒</a>
-      <a href="inventarablauf.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Inventar &amp; Ablauf">📋</a>
       <a href="preisrechner.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Preisrechner">🧮</a>
       <a href="kalkulation.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Catering-Kalkulation">📊</a>
       <a href="streetfood-karte.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Streetfood-Karte (Website)">🌶</a>
-      <a href="alice.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Alice (E-Mail-Sekretärin)">🤖</a>
+      <a href="zentrale.html" class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center;" title="Marketing- &amp; Strategiezentrale">🧭</a>
     </nav>
   </header>`;
 }
@@ -3220,13 +3215,12 @@ function renderEinstellungenTab(){
     <p class="hint" style="margin-bottom:12px;">Die Einkaufsliste ist eine eigene App, nutzt aber denselben Zugang und dieselben Termine wie hier.</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">
       <a href="einkaufsliste.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🛒 Einkaufsliste öffnen</a>
-      <a href="inventarablauf.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">📋 Inventar &amp; Ablauf öffnen</a>
       <a href="preisrechner.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🧮 Preisrechner öffnen</a>
       <a href="kuechendisplay.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🍳 Küchenbildschirm öffnen</a>
       <a href="kundendisplay.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🔔 Kundenanzeige öffnen</a>
       <a href="loehne.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">💰 Löhne öffnen</a>
       <a href="kalkulation.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">📊 Kalkulation öffnen</a>
-      <a href="alice.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🤖 Alice öffnen</a>
+      <a href="zentrale.html" class="btn gold sm" style="text-decoration:none;display:inline-block;">🧭 Zentrale öffnen</a>
     </div>
   </div>
   <div class="panel">
